@@ -7,6 +7,10 @@
 
 #include "key_synth.hpp"
 
+#ifdef ONBOARD_HAVE_WAYLAND_VKBD
+#include "wayland_vkbd.hpp"
+#endif
+
 #include "core/log.hpp"
 
 #include <fcntl.h>
@@ -89,12 +93,28 @@ public:
 
     const char* name() const override { return "uinput"; }
 
-    void press_keycode(int keycode) override { send(keycode - 8, true); }
-    void release_keycode(int keycode) override { send(keycode - 8, false); }
+    void press_keycode(int keycode) override { key(keycode, true); }
+    void release_keycode(int keycode) override { key(keycode, false); }
 
     std::pair<int, uint32_t> keycode_from_keysym(uint32_t keysym) override
     {
-        return keycode_from_keysym_gdk(keymap_, keysym, 0);
+        auto r = keycode_from_keysym_gdk(keymap_, keysym, 0);
+#ifdef ONBOARD_HAVE_WAYLAND_VKBD
+        // Not in the system keymap (emoji, foreign letters): type it with
+        // the Wayland virtual keyboard and its own keymap instead.
+        if (!r.first && keysym) {
+            if (!vkbd_tried_) {
+                vkbd_tried_ = true;
+                vkbd_ = WaylandVirtualKeyboard::create();
+            }
+            if (vkbd_) {
+                const int slot = vkbd_->slot_for_keysym(keysym);
+                if (slot >= 0)
+                    return {VKBD_KEYCODE | slot, 0};
+            }
+        }
+#endif
+        return r;
     }
 
     uint32_t keysym_from_unicode(char32_t ch) const override { return gdk_unicode_to_keyval(ch); }
@@ -103,6 +123,20 @@ public:
     void unlock_mod(uint32_t mask) override { set_mods(mask, false); }
 
 private:
+    static constexpr int VKBD_KEYCODE = 0x100000;  // marks virtual keyboard slots
+
+    void key(int keycode, bool press)
+    {
+#ifdef ONBOARD_HAVE_WAYLAND_VKBD
+        if (keycode & VKBD_KEYCODE) {
+            if (vkbd_)
+                vkbd_->key(keycode & ~VKBD_KEYCODE, press);
+            return;
+        }
+#endif
+        send(keycode - 8, press);
+    }
+
     void set_mods(uint32_t mask, bool press)
     {
         for (const ModKey& m : MOD_KEYS)
@@ -129,6 +163,10 @@ private:
     }
 
     GdkKeymap* keymap_;
+#ifdef ONBOARD_HAVE_WAYLAND_VKBD
+    std::unique_ptr<WaylandVirtualKeyboard> vkbd_;  // created on first need
+    bool vkbd_tried_ = false;
+#endif
     int fd_ = -1;
 };
 

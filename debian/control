@@ -13,6 +13,7 @@ Build-Depends: debhelper-compat (= 13),
                libxtst-dev,
                libgtk-layer-shell-dev,
                libatspi2.0-dev,
+               libwayland-dev,
 Standards-Version: 4.6.2
 Homepage: https://github.com/bareboat-necessities/onboard-cpp
 Vcs-Browser: https://github.com/bareboat-necessities/onboard-cpp

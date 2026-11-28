@@ -40,7 +40,7 @@ XT=$!
 sleep 0.5
 export DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address=1 --print-pid=3 3>"$OUT/dbus.pid" | head -1)
 export ONBOARD_CPP_DATA_DIR=$SRC_DIR/data
-ONBOARD_CPP_DUMP_KEYS=1 "$BUILD_DIR/onboard-cpp" -d "${OBDEBUG:-info}" ${ONBOARD_ARGS:-} \
+ONBOARD_CPP_DUMP_KEYS=1 ${E2E_WRAPPER:-} "$BUILD_DIR/onboard-cpp" -d "${OBDEBUG:-info}" ${ONBOARD_ARGS:-} \
     > "$OUT/keys.txt" 2> "$OUT/onboard.log" &
 OB=$!
 sleep 2.5

@@ -16,6 +16,8 @@
 #include "platform/key_synth.hpp"
 #include "settings_dialog.hpp"
 #include "sound.hpp"
+#include "spell_checker.hpp"
+#include "text_context_atspi.hpp"
 
 namespace onboard {
 
@@ -51,7 +53,11 @@ Application::~Application()
     if (keyboard_) {
         keyboard_->set_click_simulator(nullptr);
         keyboard_->reset();
+        keyboard_->word_suggestions().set_text_context(nullptr);
+        keyboard_->word_suggestions().set_spell_checker(nullptr);
     }
+    text_context_.reset();
+    spell_checker_.reset();
     click_sim_.reset();
     settings_dialog_.reset();
     auto_show_.reset();
@@ -82,6 +88,11 @@ bool Application::init()
     keyboard_ = std::make_unique<Keyboard>(settings());
     keyboard_->set_virtkey(virtkey_.get());
     keyboard_->emoji_image_dir = config_.emoji_image_dir();
+    WordSuggestions& ws = keyboard_->word_suggestions();
+    ws.set_model_dirs(config_.data_dir() / "models", config_.user_dir() / "models",
+                      std::filesystem::path(g_get_user_data_dir()) / "onboard" / "models");
+    ws.text_extents = [this](const std::string& text) { return renderer_->text_base_extents(text); };
+    update_typing_assistance();
 
     window_ = std::make_unique<KeyboardWindow>(*this);
     if (!load_layout())
@@ -285,7 +296,39 @@ void Application::apply_settings()
     else if (!s.auto_show_enabled)
         auto_show_.reset();
 
+    update_typing_assistance();
     save_config_delayed();
+}
+
+void Application::update_typing_assistance()
+{
+    const Settings& s = settings();
+    WordSuggestions& ws = keyboard_->word_suggestions();
+    const bool enabled = s.word_suggestions_enabled;
+
+    // AT-SPI text context: listening to all text changes costs, only on demand
+    if (enabled && !text_context_) {
+        text_context_ = create_atspi_text_context();
+        if (!text_context_)
+            OB_INFO(LOG, "AT-SPI unavailable: word suggestions follow what is typed with the keyboard");
+    }
+    else if (!enabled && text_context_) {
+        ws.set_text_context(nullptr);
+        text_context_.reset();
+    }
+    ws.set_text_context(text_context_.get());
+
+    const bool spelling = enabled && (s.spelling_suggestions_enabled || s.auto_correction || s.auto_capitalization);
+    if (spelling && (!spell_checker_ || spell_checker_->backend() != s.spell_check_backend)) {
+        ws.set_spell_checker(nullptr);
+        spell_checker_ = std::make_unique<PipeSpellChecker>(s.spell_check_backend);
+    }
+    else if (!spelling && spell_checker_) {
+        ws.set_spell_checker(nullptr);
+        spell_checker_.reset();
+    }
+    ws.set_spell_checker(spell_checker_.get());
+    ws.apply_settings();
 }
 
 void Application::save_config_delayed()

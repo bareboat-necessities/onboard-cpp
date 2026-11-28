@@ -52,6 +52,8 @@ public:
     std::vector<Key*> update_labels(LayoutRoot& layout, uint32_t mod_mask, LOD lod = LOD::Full);
     std::vector<Key*> update_labels(LayoutItem& root, uint32_t mod_mask, LOD lod = LOD::Full);
     int best_font_size(const Key& key, uint32_t mod_mask);
+    /// Size of text in canvas units per font size unit.
+    Point text_base_extents(const std::string& text);
 
     // --- whole layout ---------------------------------------------------------
     /// Draw background, layer backgrounds, shadows and all visible keys.

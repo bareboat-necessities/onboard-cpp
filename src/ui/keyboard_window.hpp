@@ -54,6 +54,10 @@ public:
     void show_touch_feedback(Key& key) override;
     void hide_touch_feedback(Key* key) override;
     void show_settings() override;
+    void show_language_menu(Key& key, const std::vector<std::string>& languages,
+                            const std::vector<std::string>& recent, const std::string& active,
+                            std::function<void(const std::string&)> on_select,
+                            std::function<void()> on_closed) override;
     void show_touch_handles(bool show) override;
     void edit_snippet(int snippet_id) override;
     void quit() override;

@@ -152,6 +152,8 @@ PangoLayout* Renderer::prepared_layout(const std::string& text, int font_size, i
 // labels and font sizes
 // ---------------------------------------------------------------------------
 
+Point Renderer::text_base_extents(const std::string& text) { return calc_label_base_extents(text); }
+
 Point Renderer::calc_label_base_extents(const std::string& label)
 {
     PangoLayout* layout = pango_layout_new(context_);
@@ -212,6 +214,8 @@ std::vector<Key*> Renderer::update_labels(LayoutItem& root, uint32_t mod_mask, L
     for (auto& [group, keys] : root.key_groups()) {
         int max_size = 0;
         for (Key* key : keys) {
+            if (key->fixed_font)
+                continue;
             const int best = best_font_size(*key, mod_mask);
             if (best) {
                 if (key->ignore_group) {
@@ -226,7 +230,7 @@ std::vector<Key*> Renderer::update_labels(LayoutItem& root, uint32_t mod_mask, L
             }
         }
         for (Key* key : keys) {
-            if (key->font_size != max_size && !key->ignore_group) {
+            if (key->font_size != max_size && !key->ignore_group && !key->fixed_font) {
                 key->font_size = max_size;
                 changed.insert(key);
             }

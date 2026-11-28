@@ -684,8 +684,12 @@ gboolean KeyboardWindow::on_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
             if (!key->is_path_visible())
                 continue;
             const GdkRectangle r = self->key_root_rect(*key);
-            std::printf("KEY %s %d %d %d %d\n", key->theme_id.c_str(), r.x + r.width / 2, r.y + r.height / 2,
-                        r.width, r.height);
+            const std::string& name = key->is_word_suggestion() ? key->id : key->theme_id;
+            std::printf("KEY %s %d %d %d %d", name.c_str(), r.x + r.width / 2, r.y + r.height / 2, r.width,
+                        r.height);
+            if (key->is_word_suggestion())
+                std::printf(" %s", key->label.c_str());
+            std::printf("\n");
         }
         std::fflush(stdout);
     }
@@ -1536,6 +1540,76 @@ void KeyboardWindow::show_popup_alternative_chars(Key& key, const std::vector<st
     key_popup_ = KeyPopup::create_for_alternatives(app_, *this, key, chars);
     if (key_popup_)
         key_popup_->show_at(key_root_rect(key));
+}
+
+void KeyboardWindow::show_language_menu(Key& key, const std::vector<std::string>& languages,
+                                        const std::vector<std::string>& recent, const std::string& active,
+                                        std::function<void(const std::string&)> on_select,
+                                        std::function<void()> on_closed)
+{
+    struct MenuData {
+        std::function<void(const std::string&)> on_select;
+        std::function<void()> on_closed;
+    };
+    auto* data = new MenuData{std::move(on_select), std::move(on_closed)};
+    GtkWidget* menu = gtk_menu_new();
+    auto add_item = [&](GtkWidget* shell, const std::string& label, const std::string& lang_id, bool checked) {
+        GtkWidget* item = gtk_check_menu_item_new_with_label(label.c_str());
+        gtk_check_menu_item_set_draw_as_radio(GTK_CHECK_MENU_ITEM(item), TRUE);
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), checked);
+        g_object_set_data_full(G_OBJECT(item), "lang-id", g_strdup(lang_id.c_str()), g_free);
+        g_signal_connect(item, "activate", G_CALLBACK(+[](GtkMenuItem* mi, gpointer d) {
+                             auto* md = static_cast<MenuData*>(d);
+                             const char* id = static_cast<const char*>(g_object_get_data(G_OBJECT(mi), "lang-id"));
+                             if (md->on_select)
+                                 md->on_select(id ? id : "");
+                         }),
+                         data);
+        gtk_menu_shell_append(GTK_MENU_SHELL(shell), item);
+    };
+    // recently used languages first, all of them in a submenu (as Onboard)
+    std::vector<std::string> top;
+    for (const std::string& lang : recent)
+        if (std::find(languages.begin(), languages.end(), lang) != languages.end() &&
+            std::find(top.begin(), top.end(), lang) == top.end())
+            top.push_back(lang);
+    if (!active.empty() && std::find(top.begin(), top.end(), active) == top.end())
+        top.insert(top.begin(), active);
+    for (const std::string& lang : top)
+        add_item(menu, language_display_name(lang), lang, lang == active);
+    if (!top.empty())
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    GtkWidget* other = gtk_menu_item_new_with_label(g_dgettext("onboard", "Other Languages"));
+    GtkWidget* submenu = gtk_menu_new();
+    for (const std::string& lang : languages)
+        add_item(submenu, language_display_name(lang), lang, lang == active);
+    gtk_menu_item_set_submenu(GTK_MENU_ITEM(other), submenu);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), other);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    add_item(menu,
+             std::string(g_dgettext("onboard", "System Default")) + " (" +
+                 language_display_name(system_default_language()) + ")",
+             "", active.empty());
+    gtk_widget_show_all(menu);
+    g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer d) {
+                         auto* md = static_cast<MenuData*>(d);
+                         if (md->on_closed)
+                             md->on_closed();
+                         // the activate signal comes after deactivate: free later
+                         g_idle_add(+[](gpointer w) {
+                             gtk_widget_destroy(GTK_WIDGET(w));
+                             return G_SOURCE_REMOVE;
+                         }, m);
+                     }),
+                     data);
+    g_signal_connect_swapped(menu, "destroy", G_CALLBACK(+[](gpointer d) { delete static_cast<MenuData*>(d); }),
+                             data);
+    gtk_menu_attach_to_widget(GTK_MENU(menu), window_, nullptr);
+    const Rect r = key.canvas_border_rect();
+    const GdkRectangle rect{static_cast<int>(r.x), static_cast<int>(r.y), static_cast<int>(r.w),
+                            static_cast<int>(r.h)};
+    gtk_menu_popup_at_rect(GTK_MENU(menu), gtk_widget_get_window(window_), &rect, GDK_GRAVITY_NORTH_WEST,
+                           GDK_GRAVITY_SOUTH_WEST, nullptr);
 }
 
 void KeyboardWindow::show_touch_feedback(Key& key)

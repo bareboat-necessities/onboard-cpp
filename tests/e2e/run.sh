@@ -36,7 +36,11 @@ Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
 XVFB=$!
 sleep 1
 export XDG_CONFIG_HOME=$OUT/config XDG_DATA_HOME=$OUT/data
-rm -rf "$XDG_CONFIG_HOME"
+rm -rf "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+if [ -n "${E2E_CONFIG:-}" ]; then  # e.g. E2E_CONFIG='[word-suggestions]\nenabled=true'
+    mkdir -p "$XDG_CONFIG_HOME/onboard-cpp"
+    printf '%b\n' "$E2E_CONFIG" > "$XDG_CONFIG_HOME/onboard-cpp/onboard-cpp.conf"
+fi
 "$OUT/xtarget" > "$OUT/typed.txt" &
 XT=$!
 sleep 0.5

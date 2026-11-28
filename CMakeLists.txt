@@ -86,11 +86,14 @@ add_library(onboard-core STATIC
     src/core/character_palette.cpp
     src/core/layout.cpp
     src/core/layout_loader.cpp
+    src/core/lm.cpp
     src/core/log.cpp
     src/core/theme.cpp
+    src/core/tokenizer.cpp
     src/core/unicode_data.cpp
     src/core/unicode_data_tables.cpp
     src/core/util.cpp
+    src/core/word_suggestions.cpp
 )
 target_include_directories(onboard-core PUBLIC src)
 target_link_libraries(onboard-core PUBLIC ${PUGIXML_TARGET} PkgConfig::GLIB)
@@ -144,6 +147,8 @@ add_executable(onboard-cpp
     src/ui/keyboard_window.cpp
     src/ui/settings_dialog.cpp
     src/ui/sound.cpp
+    src/ui/spell_checker.cpp
+    src/ui/text_context_atspi.cpp
     src/ui/theme_dialog.cpp
     src/ui/window_utils.cpp
 )
@@ -168,7 +173,8 @@ target_compile_definitions(onboard-cpp-render PRIVATE ONBOARD_DATA_DIR="${ONBOAR
 # --- tests -----------------------------------------------------------------------
 if(ONBOARD_BUILD_TESTS)
     enable_testing()
-    add_executable(onboard-tests tests/test_main.cpp tests/test_core.cpp tests/test_keyboard.cpp)
+    add_executable(onboard-tests tests/test_main.cpp tests/test_core.cpp tests/test_keyboard.cpp
+                   tests/test_lm.cpp tests/test_word_suggestions.cpp)
     target_link_libraries(onboard-tests PRIVATE onboard-core)
     target_compile_definitions(onboard-tests PRIVATE ONBOARD_SOURCE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
     add_test(NAME onboard-tests COMMAND onboard-tests)
@@ -176,7 +182,7 @@ endif()
 
 # --- install ---------------------------------------------------------------------
 install(TARGETS onboard-cpp onboard-cpp-render RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY data/layouts data/themes data/emojione data/ui data/sounds DESTINATION ${ONBOARD_DATA_DIR})
+install(DIRECTORY data/layouts data/themes data/emojione data/ui data/sounds data/models DESTINATION ${ONBOARD_DATA_DIR})
 install(FILES data/onboard-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 # Template for the "start at login" option; copy it to /etc/xdg/autostart
 # (as onboard-cpp.desktop) to start the keyboard for every user.

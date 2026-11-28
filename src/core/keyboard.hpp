@@ -10,6 +10,7 @@
 
 #include "config.hpp"
 #include "layout.hpp"
+#include "word_suggestions.hpp"
 #include "timer.hpp"
 
 #include <array>
@@ -119,6 +120,14 @@ public:
     virtual void show_touch_feedback(Key& /*key*/) {}
     virtual void hide_touch_feedback(Key* /*key*/) {}
     virtual void show_settings() {}
+    /// Menu of word prediction languages at the language key; on_select
+    /// gets "" for the system default language.
+    virtual void show_language_menu(Key& /*key*/, const std::vector<std::string>& /*languages*/,
+                                    const std::vector<std::string>& /*recent*/, const std::string& /*active*/,
+                                    std::function<void(const std::string&)> /*on_select*/,
+                                    std::function<void()> /*on_closed*/)
+    {
+    }
     virtual void edit_snippet(int /*snippet_id*/) {}
     virtual void quit() {}
 };
@@ -173,6 +182,16 @@ public:
 
     /// Type a string, e.g. a snippet or a character from a popup.
     void insert_string(const std::string& text);
+    /// Type a string without telling the word suggestions (their own text).
+    void type_string(const std::string& text);
+    /// Press and release a keysym, e.g. BackSpace.
+    void send_keysym(uint32_t keysym);
+    /// Run f with the modifiers of the keyboard released, so text comes out
+    /// as is (Onboard's suppress_modifiers()).
+    void suppress_modifiers(const std::function<void()>& f);
+    /// Latch Shift for the next character (auto-capitalization).
+    void request_capitalization();
+    WordSuggestions& word_suggestions() { return *word_suggestions_; }
     void insert_snippet_or_edit(int snippet_id, KeyboardView* view);
 
     // --- modifiers --------------------------------------------------------------------
@@ -322,6 +341,7 @@ private:
     std::optional<bool> visibility_requested_;
 
     std::map<const Key*, std::unique_ptr<ButtonController>> controllers_;
+    std::unique_ptr<WordSuggestions> word_suggestions_;
 
     friend class ButtonController;
     friend class BCLayer;

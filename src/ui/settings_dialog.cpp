@@ -55,8 +55,6 @@ constexpr const char* UNSUPPORTED[] = {
     "hide_on_key_press_pause_combobox", "tablet_mode_detection_enabled_toggle", "tablet_mode_enter_key_entry",
     "tablet_mode_leave_key_entry", "entry1", "entry2", "keyboard_device_detection_enabled_toggle",
     "keyboard_detection_devices_view",
-    // Typing Assistance (word suggestions aren't ported)
-    "word_suggestions_box",
     // Universal Access
     "scanner_enabled", "scanner_settings", "hover_click_frame", "hide_click_type_window_toggle",
     "enable_click_type_window_on_exit_toggle",
@@ -254,6 +252,44 @@ bool SettingsDialog::build()
             s.key_synth = id == "1" ? KeySynthKind::XTest : id == "2" ? KeySynthKind::UInput : KeySynthKind::Auto;
         });
 
+    // Typing Assistance
+    bind_check("enable_word_suggestions_toggle", [&s] { return s.word_suggestions_enabled; },
+               [&s](bool v) { s.word_suggestions_enabled = v; });
+    bind_check("enable_spell_check_toggle", [&s] { return s.spelling_suggestions_enabled; },
+               [&s](bool v) { s.spelling_suggestions_enabled = v; });
+    bind_check("auto_learn_toggle", [&s] { return s.auto_learn; }, [&s](bool v) { s.auto_learn = v; });
+    bind_check("punctuation_assistance_toggle", [&s] { return s.punctuation_assistance; },
+               [&s](bool v) { s.punctuation_assistance = v; });
+    bind_check("auto_capitalization_toggle", [&s] { return s.auto_capitalization; },
+               [&s](bool v) { s.auto_capitalization = v; });
+    bind_check("auto_correction_toggle", [&s] { return s.auto_correction; },
+               [&s](bool v) { s.auto_correction = v; });
+    auto button_toggle = [this, &s](const char* id, std::vector<std::string> buttons) {
+        bind_check(
+            id,
+            [&s, buttons] {
+                return std::find(s.wordlist_buttons.begin(), s.wordlist_buttons.end(), buttons.front()) !=
+                       s.wordlist_buttons.end();
+            },
+            [&s, buttons](bool v) {
+                auto& wb = s.wordlist_buttons;
+                for (const auto& b : buttons) {
+                    wb.erase(std::remove(wb.begin(), wb.end(), b), wb.end());
+                    if (v)  // in Onboard's order, "hide" last
+                        wb.insert(std::find(wb.begin(), wb.end(), std::string("hide")), b);
+                }
+            });
+    };
+    button_toggle("more_predictions_button_toggle", {"previous-predictions", "next-predictions"});
+    button_toggle("pause_learning_button_toggle", {"pause-learning"});
+    button_toggle("language_button_toggle", {"language"});
+    bind_combo(
+        "learning_behavior_paused_combobox", [&s] { return std::string(s.learn_known_only_when_paused ? "1" : "0"); },
+        [&s](const std::string& id) { s.learn_known_only_when_paused = id == "1"; });
+    bind_combo(
+        "spell_check_backend_combobox", [&s] { return s.spell_check_backend; },
+        [&s](const std::string& id) { s.spell_check_backend = id; });
+
     // show what Onboard would do by default in the insensitive combos
     for (const auto& [id, value] : {std::pair{"status_icon_provider_combobox", "0"},
                                     {"status_icon_left_click_action_combobox", "0"},
@@ -378,6 +414,8 @@ void SettingsDialog::update_dependent_widgets()
             gtk_widget_set_sensitive(widget, on);
     };
     sensitive("docking_settings_button", s.docking_enabled);
+    sensitive("word_suggestions_general_box1", s.word_suggestions_enabled);
+    sensitive("pause_learning_button_toggle", s.auto_learn);
     sensitive("background_transparency_spinbutton", !s.transparent_background);
     sensitive("inactive_transparency_spinbutton", s.enable_inactive_transparency);
     sensitive("inactive_transparency_delay_spinbutton", s.enable_inactive_transparency);

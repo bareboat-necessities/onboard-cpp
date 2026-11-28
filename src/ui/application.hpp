@@ -28,6 +28,7 @@ class DBusService;
 class AutoShow;
 class SettingsDialog;
 class Sound;
+class PipeSpellChecker;
 
 struct CommandLineOptions {
     std::string layout;
@@ -82,6 +83,7 @@ private:
     bool load_layout();
     void sync_modifiers();
     void init_click_simulator();
+    void update_typing_assistance();
     static void on_keys_changed(GdkKeymap* keymap, gpointer self);
     static void on_state_changed(GdkKeymap* keymap, gpointer self);
 
@@ -100,6 +102,8 @@ private:
     std::unique_ptr<DBusService> dbus_;
     std::unique_ptr<AutoShow> auto_show_;
     std::unique_ptr<SettingsDialog> settings_dialog_;
+    std::unique_ptr<TextContext> text_context_;
+    std::unique_ptr<PipeSpellChecker> spell_checker_;
     Timer reload_timer_;
     Timer save_timer_;
     gulong keys_changed_id_ = 0;

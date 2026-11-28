@@ -74,6 +74,51 @@ std::string fmt_double(double v)
     return g_ascii_formatd(buf, sizeof(buf), "%.3g", v);
 }
 
+void read_list(GKeyFile* kf, const char* group, const char* key, std::vector<std::string>& out)
+{
+    if (!g_key_file_has_key(kf, group, key, nullptr))
+        return;
+    gsize n = 0;
+    if (gchar** v = g_key_file_get_string_list(kf, group, key, &n, nullptr)) {
+        out.assign(v, v + n);
+        g_strfreev(v);
+    }
+}
+
+void write_list(GKeyFile* kf, const char* group, const char* key, const std::vector<std::string>& v)
+{
+    std::vector<const gchar*> ptrs;
+    for (const auto& s : v)
+        ptrs.push_back(s.c_str());
+    g_key_file_set_string_list(kf, group, key, ptrs.data(), ptrs.size());
+}
+
+/// "1:0;3:5" style int maps
+void read_int_map(GKeyFile* kf, const char* group, const char* key, std::map<int, int>& out)
+{
+    std::vector<std::string> items;
+    if (!g_key_file_has_key(kf, group, key, nullptr))
+        return;
+    read_list(kf, group, key, items);
+    out.clear();
+    for (const auto& item : items) {
+        const auto colon = item.find(':');
+        if (colon == std::string::npos)
+            continue;
+        const auto a = parse_int(item.substr(0, colon)), b = parse_int(item.substr(colon + 1));
+        if (a && b)
+            out[static_cast<int>(*a)] = static_cast<int>(*b);
+    }
+}
+
+void write_int_map(GKeyFile* kf, const char* group, const char* key, const std::map<int, int>& m)
+{
+    std::vector<std::string> items;
+    for (const auto& [a, b] : m)
+        items.push_back(std::to_string(a) + ":" + std::to_string(b));
+    write_list(kf, group, key, items);
+}
+
 void read_geometry(GKeyFile* kf, const char* group, WindowGeometry& g)
 {
     read_int(kf, group, "x", g.x);
@@ -209,6 +254,46 @@ void Config::load_file(const fs::path& file)
 
     read_bool(k, "auto-show", "enabled", s.auto_show_enabled);
 
+    read_string(k, "typing-assistance", "active-language", s.active_language);
+    read_list(k, "typing-assistance", "recent-languages", s.recent_languages);
+    read_string(k, "typing-assistance", "spell-check-backend", s.spell_check_backend);
+    read_bool(k, "typing-assistance", "auto-capitalization", s.auto_capitalization);
+    read_bool(k, "typing-assistance", "auto-correction", s.auto_correction);
+    read_bool(k, "word-suggestions", "enabled", s.word_suggestions_enabled);
+    read_bool(k, "word-suggestions", "spelling-suggestions-enabled", s.spelling_suggestions_enabled);
+    read_bool(k, "word-suggestions", "auto-learn", s.auto_learn);
+    std::string paused = s.learn_known_only_when_paused ? "known-only" : "nothing";
+    read_string(k, "word-suggestions", "learning-behavior-paused", paused);
+    s.learn_known_only_when_paused = paused == "known-only";
+    read_bool(k, "word-suggestions", "punctuation-assistance", s.punctuation_assistance);
+    read_bool(k, "word-suggestions", "accent-insensitive", s.accent_insensitive);
+    read_int(k, "word-suggestions", "max-word-choices", s.max_word_choices);
+    read_list(k, "word-suggestions", "wordlist-buttons", s.wordlist_buttons);
+
+    read_bool(k, "main", "show-status-icon", s.show_status_icon);
+    read_string(k, "main", "status-icon-provider", s.status_icon_provider);
+    read_string(k, "main", "status-icon-left-click-action", s.status_icon_left_click_action);
+
+    read_bool(k, "scanner", "enabled", s.scanner_enabled);
+    read_string(k, "scanner", "mode", s.scanner_mode);
+    read_double(k, "scanner", "interval", s.scanner_interval);
+    read_double(k, "scanner", "interval-fast", s.scanner_interval_fast);
+    read_int(k, "scanner", "cycles", s.scanner_cycles);
+    read_int(k, "scanner", "backtrack", s.scanner_backtrack);
+    read_bool(k, "scanner", "user-scan", s.scanner_user_scan);
+    read_bool(k, "scanner", "alternate", s.scanner_alternate);
+    read_string(k, "scanner", "device-name", s.scanner_device_name);
+    read_bool(k, "scanner", "device-detach", s.scanner_device_detach);
+    read_int_map(k, "scanner", "device-key-map", s.scanner_device_key_map);
+    read_int_map(k, "scanner", "device-button-map", s.scanner_device_button_map);
+    read_bool(k, "scanner", "feedback-flash", s.scanner_feedback_flash);
+
+    read_bool(k, "universal-access", "hover-click-enabled", s.hover_click_enabled);
+    read_double(k, "universal-access", "hover-click-delay", s.hover_click_delay);
+    read_int(k, "universal-access", "hover-click-motion-threshold", s.hover_click_motion_threshold);
+    read_bool(k, "universal-access", "hide-click-type-window", s.hide_click_type_window);
+    read_bool(k, "universal-access", "enable-click-type-window-on-exit", s.enable_click_type_window_on_exit);
+
     gsize n = 0;
     if (gchar** keys = g_key_file_get_keys(k, "snippets", &n, nullptr)) {
         for (gsize i = 0; i < n; ++i) {
@@ -304,6 +389,46 @@ bool Config::save() const
     g_key_file_set_integer(k, "icon-palette", "size", s.icon_palette_size);
 
     g_key_file_set_boolean(k, "auto-show", "enabled", s.auto_show_enabled);
+
+    g_key_file_set_string(k, "typing-assistance", "active-language", s.active_language.c_str());
+    write_list(k, "typing-assistance", "recent-languages", s.recent_languages);
+    g_key_file_set_string(k, "typing-assistance", "spell-check-backend", s.spell_check_backend.c_str());
+    g_key_file_set_boolean(k, "typing-assistance", "auto-capitalization", s.auto_capitalization);
+    g_key_file_set_boolean(k, "typing-assistance", "auto-correction", s.auto_correction);
+    g_key_file_set_boolean(k, "word-suggestions", "enabled", s.word_suggestions_enabled);
+    g_key_file_set_boolean(k, "word-suggestions", "spelling-suggestions-enabled", s.spelling_suggestions_enabled);
+    g_key_file_set_boolean(k, "word-suggestions", "auto-learn", s.auto_learn);
+    g_key_file_set_string(k, "word-suggestions", "learning-behavior-paused",
+                          s.learn_known_only_when_paused ? "known-only" : "nothing");
+    g_key_file_set_boolean(k, "word-suggestions", "punctuation-assistance", s.punctuation_assistance);
+    g_key_file_set_boolean(k, "word-suggestions", "accent-insensitive", s.accent_insensitive);
+    g_key_file_set_integer(k, "word-suggestions", "max-word-choices", s.max_word_choices);
+    write_list(k, "word-suggestions", "wordlist-buttons", s.wordlist_buttons);
+
+    g_key_file_set_boolean(k, "main", "show-status-icon", s.show_status_icon);
+    g_key_file_set_string(k, "main", "status-icon-provider", s.status_icon_provider.c_str());
+    g_key_file_set_string(k, "main", "status-icon-left-click-action", s.status_icon_left_click_action.c_str());
+
+    g_key_file_set_boolean(k, "scanner", "enabled", s.scanner_enabled);
+    g_key_file_set_string(k, "scanner", "mode", s.scanner_mode.c_str());
+    g_key_file_set_string(k, "scanner", "interval", fmt_double(s.scanner_interval).c_str());
+    g_key_file_set_string(k, "scanner", "interval-fast", fmt_double(s.scanner_interval_fast).c_str());
+    g_key_file_set_integer(k, "scanner", "cycles", s.scanner_cycles);
+    g_key_file_set_integer(k, "scanner", "backtrack", s.scanner_backtrack);
+    g_key_file_set_boolean(k, "scanner", "user-scan", s.scanner_user_scan);
+    g_key_file_set_boolean(k, "scanner", "alternate", s.scanner_alternate);
+    g_key_file_set_string(k, "scanner", "device-name", s.scanner_device_name.c_str());
+    g_key_file_set_boolean(k, "scanner", "device-detach", s.scanner_device_detach);
+    write_int_map(k, "scanner", "device-key-map", s.scanner_device_key_map);
+    write_int_map(k, "scanner", "device-button-map", s.scanner_device_button_map);
+    g_key_file_set_boolean(k, "scanner", "feedback-flash", s.scanner_feedback_flash);
+
+    g_key_file_set_boolean(k, "universal-access", "hover-click-enabled", s.hover_click_enabled);
+    g_key_file_set_string(k, "universal-access", "hover-click-delay", fmt_double(s.hover_click_delay).c_str());
+    g_key_file_set_integer(k, "universal-access", "hover-click-motion-threshold", s.hover_click_motion_threshold);
+    g_key_file_set_boolean(k, "universal-access", "hide-click-type-window", s.hide_click_type_window);
+    g_key_file_set_boolean(k, "universal-access", "enable-click-type-window-on-exit",
+                           s.enable_click_type_window_on_exit);
 
     for (const auto& [idx, sn] : s.snippets) {
         const std::string v = sn.label == sn.text ? sn.text : sn.label + "|" + sn.text;

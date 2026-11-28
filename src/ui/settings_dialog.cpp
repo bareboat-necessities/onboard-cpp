@@ -42,8 +42,7 @@ std::string escape_markup(const std::string& s)
 // Widgets of Onboard's preferences that need features onboard-cpp lacks.
 constexpr const char* UNSUPPORTED[] = {
     // General
-    "onboard_xembed_toggle", "show_tooltips_toggle", "status_icon_toggle", "status_icon_provider_combobox",
-    "status_icon_left_click_action_combobox",
+    "onboard_xembed_toggle", "show_tooltips_toggle",
     // Window
     "num_icon_palette_handles_combobox",
     // Layout, Theme
@@ -254,6 +253,23 @@ bool SettingsDialog::build()
             s.key_synth = id == "1" ? KeySynthKind::XTest : id == "2" ? KeySynthKind::UInput : KeySynthKind::Auto;
         });
 
+    // status icon (General)
+    bind_check("status_icon_toggle", [&s] { return s.show_status_icon; }, [&s](bool v) { s.show_status_icon = v; });
+    bind_combo(
+        "status_icon_provider_combobox",
+        [&s] {
+            return std::string(s.status_icon_provider == "GtkStatusIcon" ? "1"
+                               : s.status_icon_provider == "AppIndicator" ? "2"
+                                                                           : "0");
+        },
+        [&s](const std::string& id) {
+            s.status_icon_provider = id == "1" ? "GtkStatusIcon" : id == "2" ? "AppIndicator" : "auto";
+        });
+    bind_combo(
+        "status_icon_left_click_action_combobox",
+        [&s] { return std::string(s.status_icon_left_click_action == "toggle" ? "1" : "0"); },
+        [&s](const std::string& id) { s.status_icon_left_click_action = id == "1" ? "toggle" : "menu"; });
+
     // Typing Assistance
     bind_check("enable_word_suggestions_toggle", [&s] { return s.word_suggestions_enabled; },
                [&s](bool v) { s.word_suggestions_enabled = v; });
@@ -307,9 +323,7 @@ bool SettingsDialog::build()
                          this);
 
     // show what Onboard would do by default in the insensitive combos
-    for (const auto& [id, value] : {std::pair{"status_icon_provider_combobox", "0"},
-                                    {"status_icon_left_click_action_combobox", "0"},
-                                    {"num_icon_palette_handles_combobox", "0"},
+    for (const auto& [id, value] : {std::pair{"num_icon_palette_handles_combobox", "0"},
                                     {"touch_input_combobox", "2"},
                                     {"input_event_source_combobox", "0"},
                                     {"reposition_method_floating_combobox", "0"},
@@ -399,6 +413,8 @@ void SettingsDialog::bind_combo(const char* id, std::function<std::string()> get
     GtkWidget* widget = w(id);
     if (!widget || !GTK_IS_COMBO_BOX(widget))
         return;
+    if (gtk_combo_box_get_id_column(GTK_COMBO_BOX(widget)) < 0)
+        gtk_combo_box_set_id_column(GTK_COMBO_BOX(widget), 0);
     auto b = std::make_unique<Binding>();
     b->dialog = this;
     b->widget = widget;
@@ -432,6 +448,8 @@ void SettingsDialog::update_dependent_widgets()
     sensitive("docking_settings_button", s.docking_enabled);
     sensitive("word_suggestions_general_box1", s.word_suggestions_enabled);
     sensitive("scanner_settings", s.scanner_enabled);
+    sensitive("status_icon_provider_box", s.show_status_icon);
+    sensitive("status_icon_left_click_action_box", s.show_status_icon);
     sensitive("pause_learning_button_toggle", s.auto_learn);
     sensitive("background_transparency_spinbutton", !s.transparent_background);
     sensitive("inactive_transparency_spinbutton", s.enable_inactive_transparency);

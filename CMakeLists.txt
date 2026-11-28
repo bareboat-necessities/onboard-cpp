@@ -152,6 +152,7 @@ add_executable(onboard-cpp
     src/ui/settings_dialog.cpp
     src/ui/sound.cpp
     src/ui/spell_checker.cpp
+    src/ui/status_icon.cpp
     src/ui/text_context_atspi.cpp
     src/ui/theme_dialog.cpp
     src/ui/window_utils.cpp

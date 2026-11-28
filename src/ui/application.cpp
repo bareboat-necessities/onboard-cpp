@@ -19,6 +19,7 @@
 #include "settings_dialog.hpp"
 #include "sound.hpp"
 #include "spell_checker.hpp"
+#include "status_icon.hpp"
 #include "text_context_atspi.hpp"
 
 namespace onboard {
@@ -62,6 +63,7 @@ Application::~Application()
     spell_checker_.reset();
     switch_device_.reset();
     hover_click_.reset();
+    status_icon_.reset();
     click_sim_.reset();
     settings_dialog_.reset();
     auto_show_.reset();
@@ -118,6 +120,7 @@ bool Application::init()
 
     icon_palette_ = std::make_unique<IconPalette>(*this);
     dbus_ = std::make_unique<DBusService>(*this);
+    update_status_icon();
     if (settings().auto_show_enabled)
         auto_show_ = std::make_unique<AutoShow>(*this);
 
@@ -307,7 +310,23 @@ void Application::apply_settings()
     update_typing_assistance();
     update_scanner();
     update_hover_click();
+    update_status_icon();
     save_config_delayed();
+}
+
+void Application::update_status_icon()
+{
+    const Settings& s = settings();
+    if (!s.show_status_icon) {
+        status_icon_.reset();
+        status_icon_provider_.clear();
+        return;
+    }
+    if (status_icon_ && status_icon_provider_ == s.status_icon_provider)
+        return;
+    status_icon_.reset();
+    status_icon_ = create_status_icon(*this, s.status_icon_provider);
+    status_icon_provider_ = s.status_icon_provider;
 }
 
 void Application::update_hover_click()
@@ -431,6 +450,8 @@ void Application::on_keyboard_visibility_changed(bool visible)
         icon_palette_->set_visible(!visible && settings().icon_palette_enabled);
     if (dbus_)
         dbus_->emit_visible_changed(visible);
+    if (status_icon_)
+        status_icon_->update();
 }
 
 void Application::show_settings()

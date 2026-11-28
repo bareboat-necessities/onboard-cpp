@@ -11,6 +11,7 @@
 #   drag:X1,Y1,X2,Y2 press, hold (long press), move, release
 #   swipe:X1,Y1,X2,Y2 press, move right away, release
 #   move:X,Y         move the pointer (hover click)
+#   sh:COMMAND       run a shell command, e.g. a D-Bus call
 #   shot:FILE        screenshot of the root window (ImageMagick 'import')
 #   sleep:SECONDS
 #   cmd:ARGS         run a second onboard-cpp with ARGS (e.g. cmd:--toggle)
@@ -86,6 +87,7 @@ for k in "$@"; do
     drag:*) "$OUT/xclick" drag $(echo "${k#drag:}" | tr , " "); sleep 0.2 ;;
     swipe:*) "$OUT/xclick" swipe $(echo "${k#swipe:}" | tr , " "); sleep 0.2 ;;
     move:*) "$OUT/xclick" move $(echo "${k#move:}" | tr , " "); sleep 0.1 ;;
+    sh:*) eval "${k#sh:}" 2>&1 | sed 's/^/SH: /' ;;  # $OB is the keyboard's pid
     *) click "$k" ;;
     esac
 done

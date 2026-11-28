@@ -32,6 +32,7 @@ class Sound;
 class PipeSpellChecker;
 class SwitchDevice;
 class HoverClick;
+class StatusIcon;
 
 struct CommandLineOptions {
     std::string layout;
@@ -92,6 +93,7 @@ private:
     void update_typing_assistance();
     void update_scanner();
     void update_hover_click();
+    void update_status_icon();
     static void on_keys_changed(GdkKeymap* keymap, gpointer self);
     static void on_state_changed(GdkKeymap* keymap, gpointer self);
 
@@ -114,6 +116,8 @@ private:
     std::unique_ptr<PipeSpellChecker> spell_checker_;
     std::unique_ptr<SwitchDevice> switch_device_;
     std::unique_ptr<HoverClick> hover_click_;
+    std::unique_ptr<StatusIcon> status_icon_;
+    std::string status_icon_provider_;
     std::string switch_device_key_;  // name + detach of the open device
     Timer reload_timer_;
     Timer save_timer_;

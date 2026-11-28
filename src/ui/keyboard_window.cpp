@@ -1,0 +1,1125 @@
+// Copyright © 2008-2017 Onboard developers (see AUTHORS.onboard)
+// Copyright © 2026 onboard-cpp contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "keyboard_window.hpp"
+
+#include "application.hpp"
+#include "core/log.hpp"
+#include "key_popup.hpp"
+#include "window_utils.hpp"
+
+#ifdef GDK_WINDOWING_X11
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <gdk/gdkx.h>
+#endif
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+#include <gtk-layer-shell/gtk-layer-shell.h>
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <set>
+
+namespace onboard {
+
+namespace {
+
+constexpr std::string_view LOG = "KeyboardWindow";
+constexpr int HIT_FRAME_WIDTH = 10;
+constexpr int MIN_WIDTH = 120;
+constexpr int MIN_HEIGHT = 50;
+constexpr double DRAG_SELECT_INITIAL_KEY_ENLARGEMENT = 0.4;
+
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+GtkWindow* gtkwin(GtkWidget* w) { return GTK_WINDOW(w); }
+#endif
+
+}  // namespace
+
+KeyboardWindow::KeyboardWindow(Application& app)
+    : app_(app), keyboard_(app.keyboard()), renderer_(app.renderer()), layer_shell_(app.use_layer_shell())
+{
+    window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    g_object_ref_sink(window_);
+    GtkWindow* w = GTK_WINDOW(window_);
+    gtk_window_set_title(w, "Onboard");
+    gtk_window_set_icon_name(w, "onboard-cpp");
+    gtk_widget_set_app_paintable(window_, TRUE);
+    supports_alpha_ = set_rgba_visual(window_);
+
+    gtk_window_set_accept_focus(w, FALSE);
+    gtk_window_set_focus_on_map(w, FALSE);
+    gtk_window_set_keep_above(w, TRUE);
+    gtk_window_set_skip_taskbar_hint(w, TRUE);
+    gtk_window_set_skip_pager_hint(w, TRUE);
+    gtk_window_stick(w);
+
+    gtk_widget_add_events(window_, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK |
+                                       GDK_TOUCH_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_ENTER_NOTIFY_MASK |
+                                       GDK_STRUCTURE_MASK);
+
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+    if (layer_shell_) {
+        gtk_layer_init_for_window(w);
+        gtk_layer_set_layer(w, GTK_LAYER_SHELL_LAYER_TOP);
+        gtk_layer_set_namespace(w, "onboard");
+        gtk_layer_set_keyboard_mode(w, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+    }
+#endif
+
+    g_signal_connect(window_, "draw", G_CALLBACK(on_draw), this);
+    g_signal_connect(window_, "size-allocate", G_CALLBACK(on_size_allocate), this);
+    g_signal_connect(window_, "configure-event", G_CALLBACK(on_configure), this);
+    g_signal_connect(window_, "button-press-event", G_CALLBACK(on_button_press), this);
+    g_signal_connect(window_, "button-release-event", G_CALLBACK(on_button_release), this);
+    g_signal_connect(window_, "motion-notify-event", G_CALLBACK(on_motion), this);
+    g_signal_connect(window_, "touch-event", G_CALLBACK(on_touch), this);
+    g_signal_connect(window_, "leave-notify-event", G_CALLBACK(on_leave), this);
+    g_signal_connect(window_, "realize", G_CALLBACK(on_realize), this);
+    g_signal_connect(window_, "screen-changed", G_CALLBACK(on_screen_changed), this);
+    g_signal_connect(window_, "delete-event", G_CALLBACK(on_delete), this);
+    g_signal_connect(gtk_widget_get_screen(window_), "monitors-changed", G_CALLBACK(on_monitors_changed), this);
+
+    keyboard_.register_view(this);
+    apply_window_settings();
+}
+
+KeyboardWindow::~KeyboardWindow()
+{
+    key_popup_.reset();
+    touch_feedback_.reset();
+    keyboard_.deregister_view(this);
+    g_signal_handlers_disconnect_by_data(gtk_widget_get_screen(window_), this);
+    g_signal_handlers_disconnect_by_data(window_, this);
+    gtk_widget_destroy(window_);
+    g_object_unref(window_);
+}
+
+ViewStyle KeyboardWindow::view_style() const
+{
+    const Settings& s = app_.settings();
+    ViewStyle style;
+    style.supports_alpha = supports_alpha_;
+    style.has_window_decoration = s.window_decoration && !layer_shell_;
+    style.transparent_background = s.transparent_background;
+    style.background_opacity = s.background_opacity();
+    style.can_draw_frame = !(s.docking_enabled && s.dock_expand);
+    style.frame_width = frame_width();
+    style.show_secondary_labels = s.show_secondary_labels;
+    style.scaling_factor = gtk_widget_get_scale_factor(window_);
+    return style;
+}
+
+double KeyboardWindow::frame_width() const
+{
+    const Settings& s = app_.settings();
+    if (s.window_decoration && !layer_shell_)
+        return 0.0;
+    if (s.docking_enabled && s.dock_expand)
+        return 2.0;
+    if (s.transparent_background)
+        return 3.0;
+    return UNDECORATED_FRAME_WIDTH;
+}
+
+bool KeyboardWindow::can_move() const
+{
+    const Settings& s = app_.settings();
+    return !s.docking_enabled && !(s.window_decoration && !layer_shell_);
+}
+
+// ---------------------------------------------------------------------------
+// window setup and geometry
+// ---------------------------------------------------------------------------
+
+void KeyboardWindow::apply_window_settings()
+{
+    const Settings& s = app_.settings();
+    GtkWindow* w = GTK_WINDOW(window_);
+
+    if (!layer_shell_) {
+        gtk_window_set_decorated(w, s.window_decoration);
+        const GdkWindowTypeHint hint = s.docking_enabled ? GDK_WINDOW_TYPE_HINT_DOCK : GDK_WINDOW_TYPE_HINT_NORMAL;
+        if (gtk_window_get_type_hint(w) != hint) {
+            const bool was_visible = gtk_widget_get_visible(window_);
+            if (gtk_widget_get_realized(window_)) {
+                gtk_widget_hide(window_);
+                gtk_widget_unrealize(window_);
+            }
+            gtk_window_set_type_hint(w, hint);
+            if (was_visible)
+                gtk_widget_show(window_);
+        }
+    }
+    apply_position();
+    update_struts();
+    gtk_widget_queue_draw(window_);
+}
+
+GdkRectangle KeyboardWindow::monitor_geometry(bool workarea) const
+{
+    GdkRectangle r{0, 0, 1024, 768};
+    if (GdkMonitor* m = monitor_for_window(window_)) {
+        if (workarea)
+            gdk_monitor_get_workarea(m, &r);
+        else
+            gdk_monitor_get_geometry(m, &r);
+    }
+    return r;
+}
+
+bool KeyboardWindow::is_portrait() const
+{
+    const GdkRectangle m = monitor_geometry();
+    return m.width < m.height;
+}
+
+WindowGeometry& KeyboardWindow::current_geometry()
+{
+    return is_portrait() ? app_.settings().portrait : app_.settings().landscape;
+}
+
+GdkRectangle KeyboardWindow::home_rect() const
+{
+    const GdkRectangle area = monitor_geometry(true);
+    const WindowGeometry& g = is_portrait() ? app_.settings().portrait : app_.settings().landscape;
+    const auto& o = app_.options();
+
+    double aspect = 3.4;
+    if (LayoutRoot* layout = keyboard_.layout()) {
+        const Rect lr = layout->item().border_rect();
+        if (!lr.is_empty())
+            aspect = lr.w / lr.h;
+    }
+
+    GdkRectangle r;
+    if (g.x < 0 && !o.width) {
+        // First start: a reasonable default size for the monitor.
+        r.width = std::min(area.width, std::max(600, static_cast<int>(area.width * 0.6)));
+        r.height = std::min(static_cast<int>(r.width / aspect + 2 * frame_width()),
+                            static_cast<int>(area.height * 0.45));
+    }
+    else {
+        r.width = o.width.value_or(g.width);
+        r.height = o.height.value_or(g.height);
+    }
+    r.width = std::clamp(r.width, MIN_WIDTH, std::max(MIN_WIDTH, area.width));
+    r.height = std::clamp(r.height, MIN_HEIGHT, std::max(MIN_HEIGHT, area.height));
+
+    const int x = o.x.value_or(g.x);
+    const int y = o.y.value_or(g.y);
+    if (x < 0 || y < 0) {
+        r.x = area.x + (area.width - r.width) / 2;
+        r.y = area.y + area.height - r.height;
+    }
+    else {
+        r.x = x;
+        r.y = y;
+    }
+    return limit_to_monitor(window_, r);
+}
+
+GdkRectangle KeyboardWindow::dock_rect() const
+{
+    const Settings& s = app_.settings();
+    const GdkRectangle mon = monitor_geometry(false);
+    const GdkRectangle home = home_rect();
+
+    double aspect = 3.4;
+    if (LayoutRoot* layout = keyboard_.layout()) {
+        const Rect lr = layout->item().border_rect();
+        if (!lr.is_empty())
+            aspect = lr.w / lr.h;
+    }
+    GdkRectangle r;
+    r.width = s.dock_expand ? mon.width : home.width;
+    r.height = s.dock_height > 0 ? s.dock_height
+                                 : std::min(static_cast<int>(r.width / aspect), static_cast<int>(mon.height * 0.4));
+    r.height = std::clamp(r.height, MIN_HEIGHT, std::max(MIN_HEIGHT, mon.height / 2));
+    r.x = mon.x + (mon.width - r.width) / 2;
+    r.y = s.docking_edge == DockingEdge::Top ? mon.y : mon.y + mon.height - r.height;
+    return r;
+}
+
+void KeyboardWindow::apply_position()
+{
+    const Settings& s = app_.settings();
+    const GdkRectangle r = s.docking_enabled ? dock_rect() : home_rect();
+
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+    if (layer_shell_) {
+        GtkWindow* w = gtkwin(window_);
+        const GdkRectangle mon = monitor_geometry(false);
+        const bool top = s.docking_edge == DockingEdge::Top;
+        if (s.docking_enabled) {
+            gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_TOP, top);
+            gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_BOTTOM, !top);
+            gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_LEFT, s.dock_expand);
+            gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_RIGHT, s.dock_expand);
+            for (auto edge : {GTK_LAYER_SHELL_EDGE_LEFT, GTK_LAYER_SHELL_EDGE_RIGHT, GTK_LAYER_SHELL_EDGE_TOP,
+                              GTK_LAYER_SHELL_EDGE_BOTTOM})
+                gtk_layer_set_margin(w, edge, 0);
+        }
+        else {
+            gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
+            gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+            gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_BOTTOM, FALSE);
+            gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_RIGHT, FALSE);
+            gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_LEFT, r.x - mon.x);
+            gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_TOP, r.y - mon.y);
+        }
+    }
+#endif
+    move_resize(r);
+}
+
+void KeyboardWindow::move_resize(const GdkRectangle& r)
+{
+    current_rect_ = r;
+    GtkWindow* w = GTK_WINDOW(window_);
+    gtk_window_set_default_size(w, r.width, r.height);
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+    if (layer_shell_) {
+        const Settings& s = app_.settings();
+        if (!s.docking_enabled) {
+            const GdkRectangle mon = monitor_geometry(false);
+            gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_LEFT, r.x - mon.x);
+            gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_TOP, r.y - mon.y);
+        }
+        gtk_widget_set_size_request(window_, s.docking_enabled && s.dock_expand ? -1 : r.width, r.height);
+        gtk_window_resize(w, r.width, r.height);
+        return;
+    }
+#endif
+    if (GdkWindow* gw = gtk_widget_get_window(window_); gw && gtk_widget_get_mapped(window_))
+        gdk_window_move_resize(gw, r.x, r.y, r.width, r.height);
+    gtk_window_move(w, r.x, r.y);
+    gtk_window_resize(w, r.width, r.height);
+}
+
+void KeyboardWindow::update_struts()
+{
+    const Settings& s = app_.settings();
+    const bool enable = s.docking_enabled && s.docking_shrink_workarea;
+
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+    if (layer_shell_) {
+        gtk_layer_set_exclusive_zone(gtkwin(window_), enable ? dock_rect().height : 0);
+        return;
+    }
+#endif
+#ifdef GDK_WINDOWING_X11
+    GdkWindow* gw = gtk_widget_get_window(window_);
+    if (!gw || !GDK_IS_X11_WINDOW(gw))
+        return;
+    Display* dpy = GDK_WINDOW_XDISPLAY(gw);
+    const Window xid = GDK_WINDOW_XID(gw);
+    const Atom partial = XInternAtom(dpy, "_NET_WM_STRUT_PARTIAL", False);
+    const Atom strut = XInternAtom(dpy, "_NET_WM_STRUT", False);
+
+    if (!enable) {
+        if (current_struts_) {
+            XDeleteProperty(dpy, xid, partial);
+            XDeleteProperty(dpy, xid, strut);
+            current_struts_.reset();
+        }
+        return;
+    }
+
+    const GdkRectangle mon = monitor_geometry(false);
+    const GdkRectangle r = dock_rect();
+    const int scale = gtk_widget_get_scale_factor(window_);
+    const long root_h = DisplayHeight(dpy, DefaultScreen(dpy));
+    std::array<long, 12> v{};
+    if (s.docking_edge == DockingEdge::Bottom) {
+        v[3] = (root_h - (mon.y + mon.height) * scale) + r.height * scale;  // bottom
+        v[10] = r.x * scale;                                                // bottom_start_x
+        v[11] = (r.x + r.width) * scale - 1;                                // bottom_end_x
+    }
+    else {
+        v[2] = (mon.y + r.height) * scale;  // top
+        v[8] = r.x * scale;
+        v[9] = (r.x + r.width) * scale - 1;
+    }
+    if (current_struts_ == v)
+        return;
+    XChangeProperty(dpy, xid, partial, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(v.data()),
+                    12);
+    XChangeProperty(dpy, xid, strut, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(v.data()), 4);
+    current_struts_ = v;
+#endif
+}
+
+void KeyboardWindow::save_geometry()
+{
+    Settings& s = app_.settings();
+    if (s.docking_enabled) {
+        if (drag_handle_ == Handle::North || drag_handle_ == Handle::South)
+            s.dock_height = current_rect_.height;
+    }
+    else {
+        WindowGeometry& g = current_geometry();
+        g.x = current_rect_.x;
+        g.y = current_rect_.y;
+        g.width = current_rect_.width;
+        g.height = current_rect_.height;
+    }
+    app_.save_config_delayed();
+}
+
+// ---------------------------------------------------------------------------
+// KeyboardView
+// ---------------------------------------------------------------------------
+
+std::optional<bool> KeyboardWindow::is_visible() const { return visible_; }
+
+void KeyboardWindow::set_visible(bool visible)
+{
+    if (visible == visible_ && gtk_widget_get_visible(window_) == visible)
+        return;
+    visible_ = visible;
+    if (visible) {
+        apply_position();
+        gtk_widget_show(window_);
+        if (!layer_shell_)
+            gtk_window_move(GTK_WINDOW(window_), current_rect_.x, current_rect_.y);
+        update_struts();
+    }
+    else {
+        close_key_popup();
+        hide_touch_feedback(nullptr);
+        gtk_widget_hide(window_);
+    }
+    app_.on_keyboard_visibility_changed(visible);
+}
+
+void KeyboardWindow::redraw(const std::vector<Key*>& keys, bool invalidate)
+{
+    if (keys.empty() || !gtk_widget_get_realized(window_))
+        return;
+    std::optional<Rect> area;
+    for (Key* key : keys) {
+        if (!key)
+            continue;
+        const Rect r = key->canvas_border_rect();
+        area = area ? area->united(r) : r;
+        if (invalidate)
+            key->invalidate_key();
+    }
+    if (!area)
+        return;
+    const Rect a = area->inflate(keys.front()->extra_render_size()).inflate(1);
+    gtk_widget_queue_draw_area(window_, static_cast<int>(std::floor(a.x)), static_cast<int>(std::floor(a.y)),
+                               static_cast<int>(std::ceil(a.w)) + 1, static_cast<int>(std::ceil(a.h)) + 1);
+    if (key_popup_)
+        key_popup_->redraw(keys, invalidate);
+}
+
+void KeyboardWindow::redraw_all()
+{
+    gtk_widget_queue_draw(window_);
+    if (key_popup_)
+        key_popup_->redraw_all();
+}
+
+void KeyboardWindow::redraw_labels(bool invalidate)
+{
+    if (LayoutRoot* layout = keyboard_.layout())
+        redraw(renderer_.update_labels(*layout, keyboard_.mod_mask()), invalidate);
+}
+
+void KeyboardWindow::update_layout()
+{
+    update_layout_rect();
+    gtk_widget_queue_draw(window_);
+}
+
+void KeyboardWindow::apply_ui_updates(unsigned mask)
+{
+    if (mask & UIMask::SIZE)
+        invalidate_for_resize();
+}
+
+void KeyboardWindow::on_layout_loaded()
+{
+    close_key_popup();
+    renderer_.invalidate_shadow_quality();
+    hover_key_ = nullptr;
+    last_click_key_ = nullptr;
+    sequences_.clear();
+    update_layout_rect();
+    invalidate_for_resize();
+}
+
+void KeyboardWindow::invalidate_for_resize()
+{
+    if (LayoutRoot* layout = keyboard_.layout()) {
+        for (Key* key : layout->item().global_keys()) {
+            key->invalidate_key();
+            key->invalidate_shadow();
+            key->invalidate_image();
+        }
+        layout->invalidate_font_sizes();
+    }
+    gtk_widget_queue_draw(window_);
+}
+
+void KeyboardWindow::update_layout_rect()
+{
+    LayoutRoot* layout = keyboard_.layout();
+    if (!layout)
+        return;
+    const double fw = frame_width();
+    if (canvas_rect_.w < 2 * fw + 1 || canvas_rect_.h < 2 * fw + 1)
+        return;
+
+    // remember canvas rects to invalidate only keys that changed
+    std::map<Key*, Rect> before;
+    for (Key* key : layout->item().keys())
+        before[key] = key->canvas_border_rect();
+
+    Rect rect = canvas_rect_.deflate(fw);
+    rect.w = std::max(1.0, rect.w);
+    rect.h = std::max(1.0, rect.h);
+
+    layout->item().update_log_rects();  // logical tree at the base aspect ratio
+    if (app_.settings().keep_aspect_ratio) {
+        const Rect ra = rect.resize_to_aspect_range(layout->item().border_rect(), {0.0, 100.0});
+        rect = rect.align_rect(ra, 0.5);
+    }
+    layout->do_fit_inside_canvas(rect);
+
+    bool resized = false;
+    for (auto& [key, r] : before) {
+        const Rect now = key->canvas_border_rect();
+        if (now != r) {
+            key->invalidate_key();
+            key->invalidate_shadow();
+            if (now.w != r.w || now.h != r.h) {
+                key->invalidate_image();
+                resized = true;
+            }
+        }
+    }
+    if (resized)
+        layout->invalidate_font_sizes();
+}
+
+// ---------------------------------------------------------------------------
+// GTK callbacks
+// ---------------------------------------------------------------------------
+
+gboolean KeyboardWindow::on_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    LayoutRoot* layout = self->keyboard_.layout();
+    const Rect allocation{0, 0, static_cast<double>(gtk_widget_get_allocated_width(widget)),
+                          static_cast<double>(gtk_widget_get_allocated_height(widget))};
+    if (!layout) {
+        cairo_set_source_rgba(cr, 0.5, 0.5, 0.5, 1.0);
+        cairo_paint(cr);
+        return TRUE;
+    }
+    if (!layout->font_sizes_valid())
+        self->renderer_.update_labels(*layout, self->keyboard_.mod_mask());
+    self->renderer_.draw_layout(cr, *layout, self->view_style(), allocation, LOD::Full, !self->starting_up_);
+    if (self->starting_up_ && std::getenv("ONBOARD_CPP_DUMP_KEYS")) {
+        // test hook: print the screen position of every visible key
+        for (Key* key : layout->item().keys()) {
+            if (!key->is_path_visible())
+                continue;
+            const GdkRectangle r = self->key_root_rect(*key);
+            std::printf("KEY %s %d %d %d %d\n", key->theme_id.c_str(), r.x + r.width / 2, r.y + r.height / 2,
+                        r.width, r.height);
+        }
+        std::fflush(stdout);
+    }
+    self->starting_up_ = false;
+    return TRUE;
+}
+
+void KeyboardWindow::on_size_allocate(GtkWidget*, GdkRectangle* alloc, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    const Rect r{0, 0, static_cast<double>(alloc->width), static_cast<double>(alloc->height)};
+    if (r != self->canvas_rect_) {
+        self->canvas_rect_ = r;
+        self->update_layout_rect();
+        self->invalidate_for_resize();
+    }
+}
+
+gboolean KeyboardWindow::on_configure(GtkWidget*, GdkEventConfigure* ev, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    if (self->layer_shell_)
+        return FALSE;
+    const GdkRectangle r{ev->x, ev->y, ev->width, ev->height};
+    const bool changed = r.x != self->current_rect_.x || r.y != self->current_rect_.y ||
+                         r.width != self->current_rect_.width || r.height != self->current_rect_.height;
+    if (changed && self->visible_ && !self->app_.settings().docking_enabled && self->drag_handle_ == Handle::Nothing) {
+        self->current_rect_ = r;
+        // e.g. moved by the window manager
+        self->save_geometry_timer_.start_once(1.0, [self] { self->save_geometry(); });
+    }
+    return FALSE;
+}
+
+void KeyboardWindow::on_realize(GtkWidget*, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+#ifdef GDK_WINDOWING_X11
+    GdkWindow* gw = gtk_widget_get_window(self->window_);
+    if (gw && GDK_IS_X11_WINDOW(gw)) {
+        const Settings& s = self->app_.settings();
+        // struts fail for override redirect windows in metacity and mutter
+        gdk_window_set_override_redirect(gw, s.force_to_top && !s.docking_enabled);
+    }
+#endif
+    self->update_struts();
+}
+
+void KeyboardWindow::on_screen_changed(GtkWidget* widget, GdkScreen*, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    self->supports_alpha_ = set_rgba_visual(widget);
+}
+
+gboolean KeyboardWindow::on_delete(GtkWidget*, GdkEvent*, gpointer data)
+{
+    // closing via the window manager hides the keyboard
+    static_cast<KeyboardWindow*>(data)->keyboard_.set_visible(false);
+    return TRUE;
+}
+
+void KeyboardWindow::on_monitors_changed(GdkScreen*, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    self->apply_position();
+    self->update_struts();
+}
+
+gboolean KeyboardWindow::on_button_press(GtkWidget*, GdkEventButton* ev, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    if (ev->type != GDK_BUTTON_PRESS)
+        return TRUE;  // own double click detection
+    if (gdk_event_get_pointer_emulated(reinterpret_cast<GdkEvent*>(ev)) && self->touch_active_)
+        return TRUE;
+    if (ev->button < 1 || ev->button > 3)
+        return FALSE;
+    self->sequence_begin(nullptr, false, static_cast<int>(ev->button), {ev->x, ev->y},
+                         self->to_root(ev->x, ev->y, ev->x_root, ev->y_root), ev->time);
+    return TRUE;
+}
+
+gboolean KeyboardWindow::on_button_release(GtkWidget*, GdkEventButton* ev, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    if (gdk_event_get_pointer_emulated(reinterpret_cast<GdkEvent*>(ev)) && self->touch_active_)
+        return TRUE;
+    self->sequence_end(nullptr, {ev->x, ev->y}, self->to_root(ev->x, ev->y, ev->x_root, ev->y_root), ev->time);
+    return TRUE;
+}
+
+gboolean KeyboardWindow::on_motion(GtkWidget*, GdkEventMotion* ev, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    if (gdk_event_get_pointer_emulated(reinterpret_cast<GdkEvent*>(ev)) && self->touch_active_)
+        return TRUE;
+    const bool buttons = (ev->state & (GDK_BUTTON1_MASK | GDK_BUTTON2_MASK | GDK_BUTTON3_MASK)) != 0;
+    self->sequence_update(nullptr, {ev->x, ev->y}, self->to_root(ev->x, ev->y, ev->x_root, ev->y_root), buttons);
+    return TRUE;
+}
+
+gboolean KeyboardWindow::on_touch(GtkWidget*, GdkEventTouch* ev, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    const Point p{ev->x, ev->y};
+    const Point root = self->to_root(ev->x, ev->y, ev->x_root, ev->y_root);
+    switch (ev->type) {
+    case GDK_TOUCH_BEGIN:
+        self->touch_active_ = true;
+        self->sequence_begin(ev->sequence, true, 1, p, root, ev->time);
+        break;
+    case GDK_TOUCH_UPDATE:
+        self->sequence_update(ev->sequence, p, root, true);
+        break;
+    case GDK_TOUCH_END:
+        self->sequence_end(ev->sequence, p, root, ev->time);
+        break;
+    case GDK_TOUCH_CANCEL:
+        self->sequence_end(ev->sequence, p, root, ev->time, true);
+        break;
+    default:
+        break;
+    }
+    return TRUE;
+}
+
+gboolean KeyboardWindow::on_leave(GtkWidget*, GdkEventCrossing*, gpointer data)
+{
+    auto* self = static_cast<KeyboardWindow*>(data);
+    if (self->drag_handle_ == Handle::Nothing)
+        self->set_cursor_for(Handle::Nothing);
+    self->update_hover(nullptr);
+    return FALSE;
+}
+
+// ---------------------------------------------------------------------------
+// input sequences
+// ---------------------------------------------------------------------------
+
+Key* KeyboardWindow::key_at(Point p) const
+{
+    LayoutRoot* layout = keyboard_.layout();
+    if (!layout)
+        return nullptr;
+    return layout->key_at(p, keyboard_.active_layer_ids());
+}
+
+void KeyboardWindow::sequence_begin(GdkEventSequence* id, bool touch, int button, Point p, Point root, guint32 time)
+{
+    close_key_popup();
+
+    auto seq = std::make_unique<Sequence>();
+    seq->id = id;
+    seq->is_touch = touch;
+    seq->button = button;
+    seq->point = p;
+    seq->root = root;
+    seq->time = time;
+    Sequence* s = seq.get();
+    sequences_[id] = std::move(seq);
+    current_sequence_ = s;
+
+    Key* key = key_at(p);
+    OB_DEBUG(LOG, "sequence begin ", (touch ? "touch" : "pointer"), " at ", p.x, ",", p.y, " key=",
+             key ? key->theme_id : std::string("-"));
+
+    // handle resizing through the window frame
+    if (!key && drag_handle_ == Handle::Nothing) {
+        const Handle h = hit_test_frame(p);
+        if (h != Handle::Nothing) {
+            begin_drag(h, root);
+            current_sequence_ = nullptr;
+            return;
+        }
+    }
+
+    s->active_key = key;
+    s->initial_active_key = key;
+    if (key) {
+        gint dbl_ms = 400;
+        g_object_get(gtk_widget_get_settings(window_), "gtk-double-click-time", &dbl_ms, nullptr);
+        const bool double_click = last_click_key_ == key && time - last_click_time_ <= static_cast<guint32>(dbl_ms);
+        s->event_type = double_click ? EventType::DoubleClick : EventType::Click;
+        keyboard_.key_down(key, this, KeyEvent{button, s->event_type, touch});
+
+        if (!double_click) {
+            double delay = app_.settings().long_press_delay;
+            if (key->id == "move")  // don't show touch handles too easily
+                delay += 0.3;
+            s->long_press_timer.start_once(delay, [this, id] {
+                const auto it = sequences_.find(id);
+                if (it == sequences_.end() || !it->second->active_key)
+                    return;
+                Sequence& sq = *it->second;
+                const bool long_pressed = keyboard_.key_long_press(sq.active_key, this, sq.button);
+                sq.cancel_key_action = long_pressed;  // don't generate the key stroke
+            });
+        }
+        last_click_key_ = key;
+        last_click_time_ = time;
+    }
+    current_sequence_ = nullptr;
+}
+
+bool KeyboardWindow::overcome_initial_key_resistance(const Sequence& s) const
+{
+    // Drag-select: enlarge the hit area of the initially pressed key to make
+    // it harder to leave.
+    if (s.active_key && s.active_key == s.initial_active_key) {
+        const Rect r = s.active_key->canvas_border_rect();
+        const double k = std::min(r.w, r.h) * DRAG_SELECT_INITIAL_KEY_ENLARGEMENT;
+        if (r.inflate(k).contains(s.point))
+            return false;
+    }
+    return true;
+}
+
+void KeyboardWindow::sequence_update(GdkEventSequence* id, Point p, Point root, bool buttons_down)
+{
+    const auto it = sequences_.find(id);
+    if (it == sequences_.end()) {
+        // pointer hovering without buttons pressed
+        if (!id && !buttons_down) {
+            if (drag_handle_ == Handle::Nothing) {
+                Key* key = key_at(p);
+                update_hover(key);
+                set_cursor_for(key ? Handle::Nothing : hit_test_frame(p));
+            }
+        }
+        else if (!id && drag_handle_ != Handle::Nothing) {
+            update_drag(root);
+        }
+        return;
+    }
+    Sequence& s = *it->second;
+    s.point = p;
+    s.root = root;
+
+    // redirect to the long press popup for drag selection
+    if (key_popup_) {
+        key_popup_->redirect_sequence_update(root);
+        return;
+    }
+
+    if (drag_handle_ != Handle::Nothing) {
+        update_drag(root);
+        s.long_press_timer.stop();
+        return;
+    }
+
+    if (!buttons_down)
+        return;
+
+    // drag-select a new active key
+    Key* hit_key = key_at(p);
+    Key* active_key = s.active_key;
+    if (active_key != hit_key) {
+        if (overcome_initial_key_resistance(s) && (!active_key || !active_key->activated)) {
+            s.long_press_timer.stop();
+            s.active_key = hit_key;
+            current_sequence_ = &s;
+            const KeyEvent ev{s.button, s.event_type, s.is_touch};
+            keyboard_.key_up(active_key, this, ev, false);
+            keyboard_.key_down(hit_key, this, ev, false);
+            current_sequence_ = nullptr;
+        }
+    }
+}
+
+void KeyboardWindow::sequence_end(GdkEventSequence* id, Point p, Point root, guint32 /*time*/, bool cancel)
+{
+    auto it = sequences_.find(id);
+    if (it == sequences_.end()) {
+        if (!id && drag_handle_ != Handle::Nothing)
+            end_drag();
+        return;
+    }
+    std::unique_ptr<Sequence> seq = std::move(it->second);
+    sequences_.erase(it);
+    seq->point = p;
+    seq->root = root;
+    seq->long_press_timer.stop();
+
+    // end of a drag selection into the long press popup
+    if (key_popup_ && key_popup_->got_motion()) {
+        key_popup_->redirect_sequence_end(root);
+    }
+
+    if (seq->active_key) {
+        current_sequence_ = seq.get();
+        const KeyEvent ev{seq->button, seq->event_type, seq->is_touch};
+        keyboard_.key_up(seq->active_key, this, ev, !(seq->cancel_key_action || cancel));
+        current_sequence_ = nullptr;
+    }
+
+    if (drag_handle_ != Handle::Nothing && sequences_.empty())
+        end_drag();
+}
+
+void KeyboardWindow::update_hover(Key* key)
+{
+    if (key == hover_key_)
+        return;
+    std::vector<Key*> changed;
+    if (hover_key_) {
+        hover_key_->hover = false;
+        changed.push_back(hover_key_);
+    }
+    hover_key_ = key;
+    if (key) {
+        key->hover = true;
+        changed.push_back(key);
+    }
+    redraw(changed);
+}
+
+// ---------------------------------------------------------------------------
+// moving and resizing
+// ---------------------------------------------------------------------------
+
+Handle KeyboardWindow::hit_test_frame(Point p) const
+{
+    const Settings& s = app_.settings();
+    if (s.window_decoration && !layer_shell_)
+        return Handle::Nothing;
+    const double w = canvas_rect_.w, h = canvas_rect_.h;
+    const double band = std::max(frame_width(), static_cast<double>(HIT_FRAME_WIDTH));
+    const double corner = band * 2.0;
+
+    if (s.docking_enabled) {
+        // docked: only the inner edge resizes the height
+        if (s.docking_edge == DockingEdge::Bottom && p.y < band)
+            return Handle::North;
+        if (s.docking_edge == DockingEdge::Top && p.y > h - band)
+            return Handle::South;
+        return Handle::Nothing;
+    }
+    if (layer_shell_)
+        return Handle::Nothing;  // compositor positions layer surfaces
+
+    const bool left = p.x < band, right = p.x > w - band;
+    const bool top = p.y < band, bottom = p.y > h - band;
+    const bool left_c = p.x < corner, right_c = p.x > w - corner;
+    const bool top_c = p.y < corner, bottom_c = p.y > h - corner;
+    if ((top && left_c) || (left && top_c))
+        return Handle::NorthWest;
+    if ((top && right_c) || (right && top_c))
+        return Handle::NorthEast;
+    if ((bottom && left_c) || (left && bottom_c))
+        return Handle::SouthWest;
+    if ((bottom && right_c) || (right && bottom_c))
+        return Handle::SouthEast;
+    if (top)
+        return Handle::North;
+    if (bottom)
+        return Handle::South;
+    if (left)
+        return Handle::West;
+    if (right)
+        return Handle::East;
+    return Handle::Nothing;
+}
+
+void KeyboardWindow::set_cursor_for(Handle handle)
+{
+    GdkWindow* gw = gtk_widget_get_window(window_);
+    if (!gw)
+        return;
+    const char* name = nullptr;
+    switch (handle) {
+    case Handle::North:
+        name = "n-resize";
+        break;
+    case Handle::South:
+        name = "s-resize";
+        break;
+    case Handle::West:
+        name = "w-resize";
+        break;
+    case Handle::East:
+        name = "e-resize";
+        break;
+    case Handle::NorthWest:
+        name = "nw-resize";
+        break;
+    case Handle::NorthEast:
+        name = "ne-resize";
+        break;
+    case Handle::SouthWest:
+        name = "sw-resize";
+        break;
+    case Handle::SouthEast:
+        name = "se-resize";
+        break;
+    case Handle::Move:
+        name = "move";
+        break;
+    case Handle::Nothing:
+        break;
+    }
+    GdkCursor* cursor = name ? gdk_cursor_new_from_name(gtk_widget_get_display(window_), name) : nullptr;
+    gdk_window_set_cursor(gw, cursor);
+    if (cursor)
+        g_object_unref(cursor);
+}
+
+void KeyboardWindow::start_move_window()
+{
+    if (!can_move())
+        return;
+    if (current_sequence_)
+        begin_drag(Handle::Move, current_sequence_->root);
+}
+
+void KeyboardWindow::stop_move_window()
+{
+    if (drag_handle_ == Handle::Move)
+        end_drag();
+}
+
+void KeyboardWindow::begin_drag(Handle handle, Point root)
+{
+    drag_handle_ = handle;
+    drag_start_root_ = root;
+    drag_start_rect_ = current_rect_;
+    if (!layer_shell_) {
+        // the actual window position, the WM may have moved it
+        GtkWindow* w = GTK_WINDOW(window_);
+        gtk_window_get_position(w, &drag_start_rect_.x, &drag_start_rect_.y);
+        gtk_window_get_size(w, &drag_start_rect_.width, &drag_start_rect_.height);
+    }
+    set_cursor_for(handle);
+}
+
+void KeyboardWindow::update_drag(Point root)
+{
+    const int dx = static_cast<int>(std::lround(root.x - drag_start_root_.x));
+    const int dy = static_cast<int>(std::lround(root.y - drag_start_root_.y));
+    GdkRectangle r = drag_start_rect_;
+    switch (drag_handle_) {
+    case Handle::Move:
+        r.x += dx;
+        r.y += dy;
+        break;
+    case Handle::North:
+    case Handle::NorthWest:
+    case Handle::NorthEast:
+        r.y += dy;
+        r.height -= dy;
+        break;
+    case Handle::South:
+    case Handle::SouthWest:
+    case Handle::SouthEast:
+        r.height += dy;
+        break;
+    default:
+        break;
+    }
+    switch (drag_handle_) {
+    case Handle::West:
+    case Handle::NorthWest:
+    case Handle::SouthWest:
+        r.x += dx;
+        r.width -= dx;
+        break;
+    case Handle::East:
+    case Handle::NorthEast:
+    case Handle::SouthEast:
+        r.width += dx;
+        break;
+    default:
+        break;
+    }
+    // enforce minimum sizes without moving the opposite edge
+    if (r.width < MIN_WIDTH) {
+        if (r.x != drag_start_rect_.x)
+            r.x -= MIN_WIDTH - r.width;
+        r.width = MIN_WIDTH;
+    }
+    if (r.height < MIN_HEIGHT) {
+        if (r.y != drag_start_rect_.y)
+            r.y -= MIN_HEIGHT - r.height;
+        r.height = MIN_HEIGHT;
+    }
+    if (app_.settings().docking_enabled) {
+        app_.settings().dock_height = r.height;
+        r = dock_rect();
+    }
+    move_resize(r);
+}
+
+void KeyboardWindow::end_drag()
+{
+    if (drag_handle_ == Handle::Nothing)
+        return;
+    save_geometry();
+    update_struts();
+    drag_handle_ = Handle::Nothing;
+    set_cursor_for(Handle::Nothing);
+}
+
+GdkPoint KeyboardWindow::window_origin() const
+{
+    if (!layer_shell_) {
+        GdkPoint o{current_rect_.x, current_rect_.y};
+        if (GdkWindow* gw = gtk_widget_get_window(window_))
+            gdk_window_get_origin(gw, &o.x, &o.y);
+        return o;
+    }
+    // Layer surfaces are placed through anchors and margins; GTK 3 doesn't
+    // know their position, so use the rectangle we asked for.
+    if (app_.settings().docking_enabled) {
+        const GdkRectangle d = dock_rect();
+        return {d.x, d.y};
+    }
+    return {current_rect_.x, current_rect_.y};
+}
+
+Point KeyboardWindow::to_root(double x, double y, double x_root, double y_root) const
+{
+    if (!layer_shell_)
+        return {x_root, y_root};
+    // GTK 3 reports surface-local "root" coordinates for layer surfaces.
+    const GdkPoint o = window_origin();
+    return {x + o.x, y + o.y};
+}
+
+GdkRectangle KeyboardWindow::key_root_rect(const Key& key) const
+{
+    const Rect r = key.canvas_border_rect();
+    const GdkPoint o = window_origin();
+    return {o.x + static_cast<int>(r.x), o.y + static_cast<int>(r.y), static_cast<int>(r.w), static_cast<int>(r.h)};
+}
+
+// ---------------------------------------------------------------------------
+// popups and dialogs
+// ---------------------------------------------------------------------------
+
+void KeyboardWindow::close_key_popup()
+{
+    popup_close_timer_.stop();
+    if (key_popup_) {
+        keyboard_.deregister_view(key_popup_.get());
+        key_popup_.reset();
+    }
+}
+
+void KeyboardWindow::close_key_popup_later(double delay)
+{
+    popup_close_timer_.start_once(delay, [this] { close_key_popup(); });
+}
+
+void KeyboardWindow::show_popup_layout(Key& key, LayoutItem& layout)
+{
+    close_key_popup();
+    key_popup_ = KeyPopup::create_for_sublayout(app_, *this, key, layout);
+    if (key_popup_)
+        key_popup_->show_at(key_root_rect(key));
+}
+
+void KeyboardWindow::show_popup_alternative_chars(Key& key, const std::vector<std::string>& chars)
+{
+    close_key_popup();
+    key_popup_ = KeyPopup::create_for_alternatives(app_, *this, key, chars);
+    if (key_popup_)
+        key_popup_->show_at(key_root_rect(key));
+}
+
+void KeyboardWindow::show_touch_feedback(Key& key)
+{
+    if (!touch_feedback_)
+        touch_feedback_ = std::make_unique<TouchFeedbackPopup>(app_);
+    touch_feedback_->show(key, key_root_rect(key));
+}
+
+void KeyboardWindow::hide_touch_feedback(Key* key)
+{
+    if (touch_feedback_)
+        touch_feedback_->hide(key);
+}
+
+void KeyboardWindow::show_settings() { app_.show_settings(); }
+
+void KeyboardWindow::edit_snippet(int /*snippet_id*/) { app_.show_settings(); }
+
+void KeyboardWindow::quit() { app_.quit(); }
+
+}  // namespace onboard

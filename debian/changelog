@@ -1,3 +1,15 @@
+onboard-cpp (0.3.0) unstable; urgency=medium
+
+  * Start at Onboard's default size; ignore implausible saved sizes.
+  * Docked keyboards can be dragged to the other screen edge.
+  * Touch handles, frame resizing on Wayland, resize handle setting.
+  * Wayland: type characters outside the system keymap through the
+    virtual-keyboard protocol.
+  * Key press sounds (libcanberra, loaded at runtime).
+  * Theme editor (Customize theme), New and Delete theme.
+
+ -- Bareboat Necessities <bareboat-necessities@users.noreply.github.com>  Sat, 28 Nov 2026 16:00:00 +0000
+
 onboard-cpp (0.2.0) unstable; urgency=medium
 
   * Click helpers: secondary, middle, double and drag click (X11 button

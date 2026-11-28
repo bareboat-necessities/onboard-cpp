@@ -38,10 +38,15 @@ Ported from Onboard:
   automatically at login*
 - Window, background and inactive transparency
 
+- Touch handles for moving/resizing with a finger (long-press the move
+  key), theme editor (*Customize theme*, New, Delete), key press sounds
+- On Wayland, characters outside the system keymap (emoji, accents,
+  symbols) are typed through the virtual-keyboard protocol
+
 Not ported (yet): word suggestions/prediction and the rest of *Typing
-Assistance*, scanning for switch access, hover (dwell) click, sound
-feedback, touch handles for move/resize, the theme editor and the status
-icon. Their options are shown greyed out in the preferences.
+Assistance*, scanning for switch access, hover (dwell) click, the status
+icon, and editing single colors of a color scheme. Their options are
+greyed out in the preferences.
 
 Memory: about 36 MB resident under X11 (most of it shared GTK libraries),
 roughly a third of the Python original.
@@ -82,9 +87,12 @@ automatically at login*.
   the keyboard is caught by an invisible overlay and replayed as that click
   through a virtual pointer (also uinput). A drag click takes two taps:
   where to press and where to release.
-- Characters that aren't on the system keyboard layout (emoji, many
-  accented letters) can't be typed through uinput; this is the same in
-  Onboard. On X11 they work.
+- Characters that aren't on the system keyboard layout (emoji, accented
+  letters of other languages) can't be sent through uinput; onboard-cpp
+  types those with the Wayland virtual-keyboard protocol (labwc, wayfire
+  and sway support it).
+- Docked: drag the move key to switch between the top and bottom edge.
+  Long-press it for big touch handles to resize.
 
 On compositors without layer-shell, onboard-cpp restarts itself on
 XWayland and still types into all applications through uinput.

@@ -13,6 +13,8 @@ Build-Depends: debhelper-compat (= 13),
                libxtst-dev,
                libgtk-layer-shell-dev,
                libatspi2.0-dev,
+               libwayland-dev,
+               libxkbcommon-dev,
 Standards-Version: 4.6.2
 Homepage: https://github.com/bareboat-necessities/onboard-cpp
 Vcs-Browser: https://github.com/bareboat-necessities/onboard-cpp
@@ -26,6 +28,7 @@ Depends: ${misc:Depends},
 Recommends: at-spi2-core,
             fonts-dejavu-core | fonts-noto-core | fonts-liberation2,
             librsvg2-common,
+            libcanberra0,
             udev,
 Suggests: onboard,
 Description: on-screen keyboard for touch screens (C++ port of Onboard)

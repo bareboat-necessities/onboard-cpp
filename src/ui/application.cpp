@@ -15,6 +15,7 @@
 #include "platform/click_sim.hpp"
 #include "platform/key_synth.hpp"
 #include "settings_dialog.hpp"
+#include "sound.hpp"
 
 namespace onboard {
 
@@ -93,6 +94,8 @@ bool Application::init()
 
     init_click_simulator();
     keyboard_->on_settings_changed = [this] { save_config_delayed(); };
+    sound_ = std::make_unique<Sound>(config_.data_dir() / "sounds" / "onboard-key-feedback.oga");
+    keyboard_->on_key_sound = [this] { sound_->play_key_feedback(); };
 
     icon_palette_ = std::make_unique<IconPalette>(*this);
     dbus_ = std::make_unique<DBusService>(*this);
@@ -209,6 +212,10 @@ void Application::reload_layout()
 {
     // Don't reload while typing; X11 keysym remapping triggers keys-changed.
     if (keyboard_->is_typing() || keyboard_->has_input_sequences()) {
+        reload_timer_.start_once(1.0, [this] { reload_layout(); });
+        return;
+    }
+    if (virtkey_ && virtkey_->keymap_is_temporary()) {  // our virtual keymap, wait until it's handed back
         reload_timer_.start_once(1.0, [this] { reload_layout(); });
         return;
     }

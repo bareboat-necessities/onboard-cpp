@@ -4,6 +4,8 @@
 
 #include "theme.hpp"
 
+#include <cstdio>
+
 #include "log.hpp"
 #include "util.hpp"
 
@@ -51,6 +53,53 @@ std::optional<std::string> get_text(const pugi::xml_node& root, const char* tag)
 }
 
 }  // namespace
+
+bool Theme::save(const std::filesystem::path& file) const
+{
+    pugi::xml_document doc;
+    pugi::xml_node decl = doc.append_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    pugi::xml_node root = doc.append_child("theme");
+    root.append_attribute("format") = "1.3";
+    root.append_attribute("name") = name.c_str();
+    const auto add = [&](const char* tag, const std::string& text) {
+        root.append_child(tag).append_child(pugi::node_pcdata).set_value(text.c_str());
+    };
+    const auto num = [](double v) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%.1f", v);  // locale independent enough: snprintf("%f") uses LC_NUMERIC
+        for (char* c = buf; *c; ++c)
+            if (*c == ',')
+                *c = '.';
+        return std::string(buf);
+    };
+    add("color_scheme", color_scheme_basename);
+    add("background_gradient", num(background_gradient));
+    add("key_style", key_style == KeyStyle::Gradient ? "gradient" : key_style == KeyStyle::Dish ? "dish" : "flat");
+    add("roundrect_radius", num(roundrect_radius));
+    add("key_size", num(key_size));
+    add("key_stroke_width", num(key_stroke_width));
+    add("key_fill_gradient", num(key_fill_gradient));
+    add("key_stroke_gradient", num(key_stroke_gradient));
+    add("key_gradient_direction", num(key_gradient_direction));
+    add("key_label_font", key_label_font);
+    pugi::xml_node overrides = root.append_child("key_label_overrides");
+    for (const auto& [id, lo] : key_label_overrides) {
+        pugi::xml_node k = overrides.append_child("key");
+        k.append_attribute("id") = id.c_str();
+        k.append_attribute("label") = lo.label.c_str();
+        k.append_attribute("group") = lo.group.c_str();
+    }
+    add("key_shadow_strength", num(key_shadow_strength));
+    add("key_shadow_size", num(key_shadow_size));
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (!doc.save_file(file.c_str(), "  ")) {
+        OB_ERROR("Theme", "Error saving theme '", file.string(), "'");
+        return false;
+    }
+    return true;
+}
 
 std::optional<Theme> Theme::load(const std::filesystem::path& filename)
 {

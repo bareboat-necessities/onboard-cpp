@@ -54,6 +54,8 @@ private:
     void init_pages();
     void init_layout_page();
     void init_theme_page();
+    void fill_theme_list();
+    void update_theme_buttons();
     void init_snippet_page();
     void show_docking_dialog();
 

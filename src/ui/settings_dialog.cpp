@@ -6,6 +6,7 @@
 
 #include "application.hpp"
 #include "autostart.hpp"
+#include "theme_dialog.hpp"
 #include "core/layout_loader.hpp"
 #include "core/log.hpp"
 #include "core/util.hpp"
@@ -42,12 +43,11 @@ constexpr const char* UNSUPPORTED[] = {
     "onboard_xembed_toggle", "show_tooltips_toggle", "status_icon_toggle", "status_icon_provider_combobox",
     "status_icon_left_click_action_combobox",
     // Window
-    "num_window_handles_combobox", "num_icon_palette_handles_combobox",
+    "num_icon_palette_handles_combobox",
     // Layout, Theme
-    "layout_new_button", "layout_remove_button", "layout_about_button", "new_theme_button", "delete_theme_button",
-    "customize_theme_button", "system_theme_tracking_enabled_toggle",
+    "layout_new_button", "layout_remove_button", "layout_about_button", "system_theme_tracking_enabled_toggle",
     // Keyboard
-    "audio_feedback_enabled_toggle", "audio_feedback_place_in_space_toggle", "upper_case_on_right_click_toggle",
+    "upper_case_on_right_click_toggle",
     "sticky_key_release_on_hide_delay_spinbutton", "touch_input_combobox", "input_event_source_combobox",
     "inter_key_stroke_delay_spinbutton",
     // Auto-show
@@ -168,6 +168,9 @@ bool SettingsDialog::build()
     bind_check("window_state_sticky_toggle", [&s] { return s.window_state_sticky; },
                [&s](bool v) { s.window_state_sticky = v; });
     bind_check("force_to_top_toggle", [&s] { return s.force_to_top; }, [&s](bool v) { s.force_to_top = v; });
+    bind_combo(
+        "num_window_handles_combobox", [&s] { return std::to_string(std::clamp(s.window_handles, 0, 3)); },
+        [&s](const std::string& id) { s.window_handles = std::atoi(id.c_str()); });
     bind_check("keep_aspect_ratio_toggle", [&s] { return s.keep_aspect_ratio; },
                [&s](bool v) { s.keep_aspect_ratio = v; });
     bind_spin("transparency_spinbutton", [&s] { return s.transparency; }, [&s](double v) { s.transparency = v; });
@@ -205,6 +208,10 @@ bool SettingsDialog::build()
                   s.touch_feedback_size = v < 20.0 ? 0 : static_cast<int>(std::lround(v));  // 0: automatic
                   update_dependent_widgets();
               });
+    bind_check("audio_feedback_enabled_toggle", [&s] { return s.audio_feedback_enabled; },
+               [&s](bool v) { s.audio_feedback_enabled = v; });
+    bind_check("audio_feedback_place_in_space_toggle", [&s] { return s.audio_feedback_place_in_space; },
+               [&s](bool v) { s.audio_feedback_place_in_space = v; });
     bind_check("show_secondary_labels_toggle", [&s] { return s.show_secondary_labels; },
                [&s](bool v) { s.show_secondary_labels = v; });
     bind_combo(
@@ -250,7 +257,6 @@ bool SettingsDialog::build()
     // show what Onboard would do by default in the insensitive combos
     for (const auto& [id, value] : {std::pair{"status_icon_provider_combobox", "0"},
                                     {"status_icon_left_click_action_combobox", "0"},
-                                    {"num_window_handles_combobox", "0"},
                                     {"num_icon_palette_handles_combobox", "0"},
                                     {"touch_input_combobox", "2"},
                                     {"input_event_source_combobox", "0"},
@@ -527,21 +533,9 @@ void SettingsDialog::init_theme_page()
     GtkCellRenderer* renderer = gtk_cell_renderer_text_new();
     gtk_tree_view_append_column(GTK_TREE_VIEW(view),
                                 gtk_tree_view_column_new_with_attributes(nullptr, renderer, "markup", 0, nullptr));
+    fill_theme_list();
 
-    auto themes = app_.config().list_themes();
-    std::sort(themes.begin(), themes.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
     GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(view));
-    for (const auto& [base, name] : themes) {
-        GtkTreeIter it;
-        gtk_list_store_append(theme_store_, &it);
-        gtk_list_store_set(theme_store_, &it, 0, escape_markup(name).c_str(), 1, base.c_str(), -1);
-        if (base == app_.settings().theme || name == app_.settings().theme) {
-            gtk_tree_selection_select_iter(sel, &it);
-            GtkTreePath* path = gtk_tree_model_get_path(GTK_TREE_MODEL(theme_store_), &it);
-            gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(view), path, nullptr, FALSE, 0, 0);
-            gtk_tree_path_free(path);
-        }
-    }
     g_signal_connect(sel, "changed", G_CALLBACK(+[](GtkTreeSelection* sel, gpointer self) {
                          auto* d = static_cast<SettingsDialog*>(self);
                          GtkTreeModel* model;
@@ -552,11 +546,86 @@ void SettingsDialog::init_theme_page()
                          gtk_tree_model_get(model, &it, 1, &base, -1);
                          if (base) {
                              d->app_.settings().theme = base;
+                             d->update_theme_buttons();
                              d->changed();
                          }
                          g_free(base);
                      }),
                      this);
+
+    const auto connect = [this](const char* id, void (*fn)(GtkButton*, gpointer)) {
+        if (GtkWidget* b = w(id))
+            g_signal_connect(b, "clicked", G_CALLBACK(fn), this);
+    };
+    connect("customize_theme_button", +[](GtkButton*, gpointer self) {
+        auto* d = static_cast<SettingsDialog*>(self);
+        if (d->apply_timer_.is_running()) {  // the dialog starts from the applied theme
+            d->apply_timer_.stop();
+            d->app_.apply_settings();
+        }
+        run_theme_dialog(d->app_, GTK_WINDOW(d->window_));
+        d->fill_theme_list();
+    });
+    connect("new_theme_button", +[](GtkButton*, gpointer self) {
+        auto* d = static_cast<SettingsDialog*>(self);
+        const std::string base = create_theme_copy(d->app_, GTK_WINDOW(d->window_));
+        if (!base.empty()) {
+            d->app_.settings().theme = base;
+            d->fill_theme_list();
+            d->changed();
+        }
+    });
+    connect("delete_theme_button", +[](GtkButton*, gpointer self) {
+        auto* d = static_cast<SettingsDialog*>(self);
+        const fs::path file = d->app_.config().user_dir() / "themes" / (d->app_.settings().theme + ".theme");
+        std::error_code ec;
+        if (!fs::remove(file, ec))
+            return;
+        // an installed theme of the same name shows again, else the default
+        if (!d->app_.config().find_theme(d->app_.settings().theme))
+            d->app_.settings().theme = Settings{}.theme;
+        d->fill_theme_list();
+        d->changed();
+    });
+}
+
+void SettingsDialog::fill_theme_list()
+{
+    GtkWidget* view = w("theme_view");
+    if (!view || !theme_store_)
+        return;
+    const bool was = loading_;
+    loading_ = true;
+    gtk_list_store_clear(theme_store_);
+    auto themes = app_.config().list_themes();
+    std::sort(themes.begin(), themes.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(view));
+    const fs::path user_dir = app_.config().user_dir() / "themes";
+    for (const auto& [base, name] : themes) {
+        GtkTreeIter it;
+        gtk_list_store_append(theme_store_, &it);
+        // user themes in italics, like Onboard
+        std::error_code ec;
+        const bool user = fs::exists(user_dir / (base + ".theme"), ec);
+        const std::string markup = user ? "<i>" + escape_markup(name) + "</i>" : escape_markup(name);
+        gtk_list_store_set(theme_store_, &it, 0, markup.c_str(), 1, base.c_str(), -1);
+        if (base == app_.settings().theme || name == app_.settings().theme) {
+            gtk_tree_selection_select_iter(sel, &it);
+            GtkTreePath* path = gtk_tree_model_get_path(GTK_TREE_MODEL(theme_store_), &it);
+            gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(view), path, nullptr, FALSE, 0, 0);
+            gtk_tree_path_free(path);
+        }
+    }
+    loading_ = was;
+    update_theme_buttons();
+}
+
+void SettingsDialog::update_theme_buttons()
+{
+    std::error_code ec;
+    const bool user = fs::exists(app_.config().user_dir() / "themes" / (app_.settings().theme + ".theme"), ec);
+    if (GtkWidget* b = w("delete_theme_button"))
+        gtk_widget_set_sensitive(b, user);
 }
 
 void SettingsDialog::init_snippet_page()

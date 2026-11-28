@@ -328,3 +328,18 @@ TEST(unicode_palette_data)
     CHECK_EQ(emoji_filename_from_sequence("\xF0\x9F\x98\x80"), std::string("1f600.svg"));          // 😀
     CHECK_EQ(emoji_filename_from_sequence("#\xEF\xB8\x8F\xE2\x83\xA3"), std::string("0023-20e3.svg"));  // #️⃣
 }
+
+TEST(theme_save_roundtrip)
+{
+    auto theme = Theme::load(data_dir / "themes" / "Nightshade.theme");
+    CHECK(theme.has_value());
+    theme->key_label_overrides["LWIN"] = {"Super", "super"};
+    theme->roundrect_radius = 33.0;
+    const auto file = std::filesystem::temp_directory_path() / "onboard-cpp-test.theme";
+    CHECK(theme->save(file));
+    auto loaded = Theme::load(file);
+    CHECK(loaded.has_value());
+    loaded->filename = theme->filename;
+    CHECK(*loaded == *theme);
+    std::filesystem::remove(file);
+}

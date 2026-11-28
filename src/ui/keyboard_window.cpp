@@ -21,6 +21,7 @@
 #endif
 
 #include <algorithm>
+#include <numbers>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -133,7 +134,53 @@ double KeyboardWindow::frame_width() const
 bool KeyboardWindow::can_move() const
 {
     const Settings& s = app_.settings();
-    return !s.docking_enabled && !(s.window_decoration && !layer_shell_);
+    // docked: the move key drags the keyboard to the other screen edge
+    return s.docking_enabled || !(s.window_decoration && !layer_shell_);
+}
+
+void KeyboardWindow::move_docked(int y)
+{
+    const Settings& s = app_.settings();
+    const GdkRectangle mon = monitor_geometry(false);
+    GdkRectangle r = dock_rect();
+    r.y = std::clamp(y, mon.y, std::max(mon.y, mon.y + mon.height - r.height));
+    docked_drag_y_ = r.y;
+    current_rect_ = r;
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+    if (layer_shell_) {
+        // follow along through the margin of the anchored edge
+        GtkWindow* w = gtkwin(window_);
+        if (s.docking_edge == DockingEdge::Top)
+            gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_TOP, r.y - mon.y);
+        else
+            gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_BOTTOM, mon.y + mon.height - (r.y + r.height));
+        return;
+    }
+#endif
+    (void)s;
+    gtk_window_move(GTK_WINDOW(window_), r.x, r.y);
+}
+
+void KeyboardWindow::end_docked_move()
+{
+    Settings& s = app_.settings();
+    const GdkRectangle mon = monitor_geometry(false);
+    const int center = docked_drag_y_ + dock_rect().height / 2;
+    const DockingEdge edge = center < mon.y + mon.height / 2 ? DockingEdge::Top : DockingEdge::Bottom;
+    if (edge != s.docking_edge) {
+        s.docking_edge = edge;
+        OB_INFO(LOG, "docked to the ", edge == DockingEdge::Top ? "top" : "bottom", " edge");
+    }
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+    if (layer_shell_) {
+        GtkWindow* w = gtkwin(window_);
+        gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_TOP, 0);
+        gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_BOTTOM, 0);
+    }
+#endif
+    apply_position();
+    update_struts();
+    app_.save_config_delayed();
 }
 
 // ---------------------------------------------------------------------------
@@ -237,12 +284,20 @@ GdkRectangle KeyboardWindow::home_rect() const
             aspect = lr.w / lr.h;
     }
 
+    // A saved size covering (nearly) the whole screen isn't a keyboard the
+    // user sized; it's a leftover, e.g. of a docked window.
+    const bool implausible = g.width >= area.width * 0.98 && g.height >= area.height * 0.6;
+    if (implausible && g.x >= 0)
+        OB_INFO(LOG, "ignoring saved window size ", g.width, "x", g.height, " on a ", area.width, "x", area.height,
+                " screen");
+    (void)aspect;
+
     GdkRectangle r;
-    if (g.x < 0 && !o.width) {
-        // First start: a reasonable default size for the monitor.
-        r.width = std::min(area.width, std::max(600, static_cast<int>(area.width * 0.6)));
-        r.height = std::min(static_cast<int>(r.width / aspect + 2 * frame_width()),
-                            static_cast<int>(area.height * 0.45));
+    if ((g.x < 0 || implausible) && !o.width) {
+        // First start: Onboard's default size.
+        const bool portrait = area.width < area.height;
+        r.width = std::min(area.width, portrait ? 600 : 700);
+        r.height = std::min(portrait ? 200 : 205, area.height / 2);
     }
     else {
         r.width = o.width.value_or(g.width);
@@ -251,8 +306,8 @@ GdkRectangle KeyboardWindow::home_rect() const
     r.width = std::clamp(r.width, MIN_WIDTH, std::max(MIN_WIDTH, area.width));
     r.height = std::clamp(r.height, MIN_HEIGHT, std::max(MIN_HEIGHT, area.height));
 
-    const int x = o.x.value_or(g.x);
-    const int y = o.y.value_or(g.y);
+    const int x = o.x.value_or(implausible ? -1 : g.x);
+    const int y = o.y.value_or(implausible ? -1 : g.y);
     if (x < 0 || y < 0) {
         r.x = area.x + (area.width - r.width) / 2;
         r.y = area.y + area.height - r.height;
@@ -276,10 +331,11 @@ GdkRectangle KeyboardWindow::dock_rect() const
         if (!lr.is_empty())
             aspect = lr.w / lr.h;
     }
+    (void)aspect;
     GdkRectangle r;
     r.width = s.dock_expand ? mon.width : home.width;
-    r.height = s.dock_height > 0 ? s.dock_height
-                                 : std::min(static_cast<int>(r.width / aspect), static_cast<int>(mon.height * 0.4));
+    // Onboard's default dock heights
+    r.height = s.dock_height > 0 ? s.dock_height : (mon.width < mon.height ? 200 : 205);
     r.height = std::clamp(r.height, MIN_HEIGHT, std::max(MIN_HEIGHT, mon.height / 2));
     r.x = mon.x + (mon.width - r.width) / 2;
     r.y = s.docking_edge == DockingEdge::Top ? mon.y : mon.y + mon.height - r.height;
@@ -290,11 +346,13 @@ void KeyboardWindow::apply_position()
 {
     const Settings& s = app_.settings();
     const GdkRectangle r = s.docking_enabled ? dock_rect() : home_rect();
+    const GdkRectangle mon = monitor_geometry(false);
+    OB_INFO(LOG, s.docking_enabled ? "docked" : "floating", " at ", r.x, ",", r.y, " ", r.width, "x", r.height,
+            " on a ", mon.width, "x", mon.height, " monitor");
 
 #ifdef ONBOARD_HAVE_LAYER_SHELL
     if (layer_shell_) {
         GtkWindow* w = gtkwin(window_);
-        const GdkRectangle mon = monitor_geometry(false);
         const bool top = s.docking_edge == DockingEdge::Top;
         if (s.docking_enabled) {
             gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_TOP, top);
@@ -321,6 +379,7 @@ void KeyboardWindow::apply_position()
 void KeyboardWindow::move_resize(const GdkRectangle& r)
 {
     current_rect_ = r;
+    last_move_resize_time_ = g_get_monotonic_time();
     GtkWindow* w = GTK_WINDOW(window_);
     gtk_window_set_default_size(w, r.width, r.height);
 #ifdef ONBOARD_HAVE_LAYER_SHELL
@@ -615,6 +674,8 @@ gboolean KeyboardWindow::on_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
         cairo_pop_group_to_source(cr);
         cairo_paint_with_alpha(cr, opacity);
     }
+    if (self->touch_handles_active_)
+        self->draw_touch_handles(cr);
     if (self->dump_keys_pending_ && std::getenv("ONBOARD_CPP_DUMP_KEYS")) {
         // test hook: print the screen position of every visible key, again
         // after each change of the visible layout (latest lines win)
@@ -651,7 +712,11 @@ gboolean KeyboardWindow::on_configure(GtkWidget*, GdkEventConfigure* ev, gpointe
     const GdkRectangle r{ev->x, ev->y, ev->width, ev->height};
     const bool changed = r.x != self->current_rect_.x || r.y != self->current_rect_.y ||
                          r.width != self->current_rect_.width || r.height != self->current_rect_.height;
-    if (changed && self->visible_ && !self->app_.settings().docking_enabled && self->drag_handle_ == Handle::Nothing) {
+    // Configure events of our own moves and resizes (in particular the
+    // full-width docked size arriving after undocking) aren't user changes.
+    const bool own = g_get_monotonic_time() - self->last_move_resize_time_ < 1000000;
+    if (changed && self->visible_ && !own && !self->app_.settings().docking_enabled &&
+        self->drag_handle_ == Handle::Nothing) {
         self->current_rect_ = r;
         // e.g. moved by the window manager
         self->save_geometry_timer_.start_once(1.0, [self] { self->save_geometry(); });
@@ -795,6 +860,17 @@ void KeyboardWindow::sequence_begin(GdkEventSequence* id, bool touch, int button
     current_sequence_ = s;
 
     set_inactive(false);
+    if (touch_handles_active_) {
+        if (auto h = touch_handle_at(p)) {
+            touch_handles_timer_.stop();  // until released
+            touch_handle_pressed_ = h;
+            begin_drag(*h, root);
+            current_sequence_ = nullptr;
+            gtk_widget_queue_draw(window_);
+            return;
+        }
+        show_touch_handles(false);  // tapped elsewhere
+    }
     Key* key = key_at(p);
     OB_DEBUG(LOG, "sequence begin ", (touch ? "touch" : "pointer"), " at ", p.x, ",", p.y, " key=",
              key ? key->theme_id : std::string("-"));
@@ -1032,8 +1108,10 @@ Handle KeyboardWindow::hit_test_frame(Point p) const
             return Handle::South;
         return Handle::Nothing;
     }
-    if (layer_shell_)
-        return Handle::Nothing;  // compositor positions layer surfaces
+    // Onboard's "Resize protection" handle choice: 0 none, 1 move only,
+    // 2 corners, 3 corners and edges
+    if (s.window_handles < 2)
+        return Handle::Nothing;
 
     const bool left = p.x < band, right = p.x > w - band;
     const bool top = p.y < band, bottom = p.y > h - band;
@@ -1047,6 +1125,8 @@ Handle KeyboardWindow::hit_test_frame(Point p) const
         return Handle::SouthWest;
     if ((bottom && right_c) || (right && bottom_c))
         return Handle::SouthEast;
+    if (s.window_handles < 3)
+        return Handle::Nothing;  // corners only
     if (top)
         return Handle::North;
     if (bottom)
@@ -1056,6 +1136,173 @@ Handle KeyboardWindow::hit_test_frame(Point p) const
     if (right)
         return Handle::East;
     return Handle::Nothing;
+}
+
+// ---------------------------------------------------------------------------
+// touch handles (port of Onboard's TouchHandles.py): big move/resize handles
+// for touch screens, shown by long-pressing the move key
+// ---------------------------------------------------------------------------
+
+namespace {
+
+constexpr double TOUCH_HANDLE_HIDE_DELAY = 4.0;  // s
+using std::numbers::pi;
+
+double handle_angle(Handle h)
+{
+    switch (h) {
+    case Handle::East: return 0.0;
+    case Handle::South: return pi / 2.0;
+    case Handle::West: return pi;
+    case Handle::North: return 3.0 * pi / 2.0;
+    case Handle::SouthEast: return pi / 4.0;
+    case Handle::SouthWest: return 3.0 * pi / 4.0;
+    case Handle::NorthWest: return 5.0 * pi / 4.0;
+    case Handle::NorthEast: return 7.0 * pi / 4.0;
+    default: return 0.0;
+    }
+}
+
+bool is_edge(Handle h)
+{
+    return h == Handle::North || h == Handle::South || h == Handle::West || h == Handle::East;
+}
+
+}  // namespace
+
+std::vector<Handle> KeyboardWindow::touch_handle_ids() const
+{
+    const Settings& s = app_.settings();
+    if (s.docking_enabled)
+        return {s.docking_edge == DockingEdge::Bottom ? Handle::North : Handle::South, Handle::Move};
+    return {Handle::North, Handle::South, Handle::West, Handle::East, Handle::NorthWest,
+            Handle::NorthEast, Handle::SouthWest, Handle::SouthEast, Handle::Move};
+}
+
+Rect KeyboardWindow::touch_handle_rect(Handle h) const
+{
+    // 5 mm on screen, at least 40 px, at most a third of the keyboard
+    double size = 40.0;
+    if (GdkMonitor* m = monitor_for_window(window_)) {
+        GdkRectangle g;
+        gdk_monitor_get_geometry(m, &g);
+        const int mm = gdk_monitor_get_width_mm(m);
+        if (mm >= 50)
+            size = std::max(size, g.width / static_cast<double>(mm) * 5.0);
+    }
+    const Rect c = canvas_rect_;
+    double w = std::min({size, c.w / 3.0, c.h / 3.0});
+    double hh = w;
+    if (h == Handle::Move) {
+        const double d = std::min(c.w - 2.0 * w, c.h - 2.0 * w);
+        w = std::min(w * 1.4, d);
+        hh = w;
+    }
+    double x = c.x + (c.w - w) / 2.0, y = c.y + (c.h - hh) / 2.0;
+    if (h == Handle::West || h == Handle::NorthWest || h == Handle::SouthWest)
+        x = c.x;
+    if (h == Handle::East || h == Handle::NorthEast || h == Handle::SouthEast)
+        x = c.x + c.w - w;
+    if (h == Handle::North || h == Handle::NorthWest || h == Handle::NorthEast)
+        y = c.y;
+    if (h == Handle::South || h == Handle::SouthWest || h == Handle::SouthEast)
+        y = c.y + c.h - hh;
+    return {x, y, w, hh};
+}
+
+std::optional<Handle> KeyboardWindow::touch_handle_at(Point p) const
+{
+    for (Handle h : touch_handle_ids()) {
+        const Rect r = touch_handle_rect(h);
+        const double radius = std::min(r.w, r.h) / 2.0 * 1.5;  // generous hit area
+        const double dx = p.x - (r.x + r.w / 2.0), dy = p.y - (r.y + r.h / 2.0);
+        if (dx * dx + dy * dy <= radius * radius)
+            return h;
+    }
+    return std::nullopt;
+}
+
+void KeyboardWindow::show_touch_handles(bool show)
+{
+    touch_handles_timer_.stop();
+    touch_handle_pressed_.reset();
+    if (show && !can_move())
+        return;
+    touch_handles_active_ = show;
+    if (show)
+        touch_handles_timer_.start_once(TOUCH_HANDLE_HIDE_DELAY, [this] { show_touch_handles(false); });
+    gtk_widget_queue_draw(window_);
+}
+
+void KeyboardWindow::draw_touch_handles(cairo_t* cr) const
+{
+    const bool docked = app_.settings().docking_enabled;
+    for (Handle h : touch_handle_ids()) {
+        Rect r = touch_handle_rect(h);
+        const bool pressed = touch_handle_pressed_ == h;
+        if (pressed)
+            r = r.offset(1.0, 1.0);
+        const double radius = std::min(r.w, r.h) / 2.0;
+        const double xc = r.x + r.w / 2.0, yc = r.y + r.h / 2.0;
+        const double angle = handle_angle(h);
+
+        // handle body: round on the inside, square towards the window edge
+        cairo_new_path(cr);
+        if (is_edge(h)) {
+            cairo_arc(cr, xc, yc, radius, angle + pi / 2.0, angle + 3.0 * pi / 2.0);
+            cairo_line_to(cr, xc + radius * std::cos(angle) + radius * std::sin(angle),
+                          yc + radius * std::sin(angle) - radius * std::cos(angle));
+            cairo_line_to(cr, xc + radius * std::cos(angle) - radius * std::sin(angle),
+                          yc + radius * std::sin(angle) + radius * std::cos(angle));
+            cairo_close_path(cr);
+        }
+        else if (h != Handle::Move) {
+            cairo_save(cr);
+            cairo_translate(cr, xc, yc);
+            cairo_rotate(cr, angle - pi / 4.0);  // drawn as the south east corner
+            cairo_arc(cr, 0, 0, radius, pi, 1.5 * pi);
+            cairo_line_to(cr, radius, -radius);
+            cairo_line_to(cr, radius, radius);
+            cairo_line_to(cr, -radius, radius);
+            cairo_close_path(cr);
+            cairo_restore(cr);
+        }
+        else {
+            cairo_arc(cr, xc, yc, radius, 0, 2.0 * pi);
+        }
+        const double alpha = 0.45 * (pressed ? 1.5 : 1.0);
+        if (touch_handle_prelight_ == h && !pressed)
+            cairo_set_source_rgba(cr, 0.98, 0.53, 0.37, alpha);
+        else
+            cairo_set_source_rgba(cr, 0.78, 0.33, 0.17, alpha);
+        cairo_fill_preserve(cr);
+        cairo_set_line_width(cr, radius / 15.0);
+        cairo_stroke(cr);
+
+        // arrows
+        int arrows = 2;
+        double a0 = angle;
+        if (h == Handle::Move) {
+            arrows = docked ? 2 : 4;  // docked: only up and down
+            if (docked)
+                a0 += pi / 2.0;
+        }
+        const double scale = radius / 2.0 / (h == Handle::Move ? 1.4 : 1.0) * 1.2;
+        for (int i = 0; i < arrows; ++i) {
+            cairo_save(cr);
+            cairo_translate(cr, xc, yc);
+            cairo_rotate(cr, a0 + i * 2.0 * pi / arrows);
+            cairo_scale(cr, scale, scale);
+            cairo_translate(cr, h == Handle::Move ? 0.9 : 0.30, 0);
+            cairo_move_to(cr, 0.0, -0.5);
+            cairo_line_to(cr, 0.5, 0.0);
+            cairo_line_to(cr, 0.0, 0.5);
+            cairo_close_path(cr);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.8);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+    }
 }
 
 void KeyboardWindow::set_cursor_for(Handle handle)
@@ -1120,6 +1367,11 @@ void KeyboardWindow::begin_drag(Handle handle, Point root)
     drag_handle_ = handle;
     drag_start_root_ = root;
     drag_start_rect_ = current_rect_;
+    if (app_.settings().docking_enabled) {
+        // a tap or long press without motion must leave it where it is
+        drag_start_rect_ = dock_rect();
+        docked_drag_y_ = drag_start_rect_.y;
+    }
     if (!layer_shell_) {
         // the actual window position, the WM may have moved it
         GtkWindow* w = GTK_WINDOW(window_);
@@ -1180,6 +1432,10 @@ void KeyboardWindow::update_drag(Point root)
         r.height = MIN_HEIGHT;
     }
     if (app_.settings().docking_enabled) {
+        if (drag_handle_ == Handle::Move) {
+            move_docked(drag_start_rect_.y + dy);  // x stays locked, as in Onboard
+            return;
+        }
         app_.settings().dock_height = r.height;
         r = dock_rect();
     }
@@ -1190,6 +1446,17 @@ void KeyboardWindow::end_drag()
 {
     if (drag_handle_ == Handle::Nothing)
         return;
+    if (touch_handles_active_) {
+        touch_handle_pressed_.reset();
+        touch_handles_timer_.start_once(TOUCH_HANDLE_HIDE_DELAY, [this] { show_touch_handles(false); });
+        gtk_widget_queue_draw(window_);
+    }
+    if (drag_handle_ == Handle::Move && app_.settings().docking_enabled) {
+        drag_handle_ = Handle::Nothing;
+        set_cursor_for(Handle::Nothing);
+        end_docked_move();
+        return;
+    }
     save_geometry();
     update_struts();
     drag_handle_ = Handle::Nothing;
@@ -1206,7 +1473,7 @@ GdkPoint KeyboardWindow::window_origin() const
     }
     // Layer surfaces are placed through anchors and margins; GTK 3 doesn't
     // know their position, so use the rectangle we asked for.
-    if (app_.settings().docking_enabled) {
+    if (app_.settings().docking_enabled && drag_handle_ != Handle::Move) {
         const GdkRectangle d = dock_rect();
         return {d.x, d.y};
     }

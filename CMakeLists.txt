@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
 
 project(onboard-cpp
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "Onboard on-screen keyboard, ported to C++"
     HOMEPAGE_URL "https://github.com/bareboat-necessities/onboard-cpp"
     LANGUAGES C CXX)
@@ -21,6 +21,7 @@ option(ONBOARD_WITH_X11 "XTest key synthesis and X11 window hints" ON)
 option(ONBOARD_WITH_UINPUT "uinput key synthesis (Wayland)" ON)
 option(ONBOARD_WITH_LAYER_SHELL "gtk-layer-shell support on Wayland (auto)" ON)
 option(ONBOARD_WITH_ATSPI "AT-SPI based auto-show (auto)" ON)
+option(ONBOARD_WITH_WAYLAND "Wayland virtual keyboard for characters outside the keymap (auto)" ON)
 option(ONBOARD_BUILD_TESTS "Build unit tests" ON)
 set(ONBOARD_UDEV_RULES_DIR "lib/udev/rules.d" CACHE STRING "udev rules directory (relative to the prefix)")
 set(ONBOARD_MODULES_LOAD_DIR "lib/modules-load.d" CACHE STRING "modules-load.d directory (relative to the prefix)")
@@ -119,6 +120,15 @@ endif()
 if(ONBOARD_WITH_UINPUT)
     target_sources(onboard-platform PRIVATE src/platform/key_synth_uinput.cpp src/platform/uinput_pointer.cpp)
     target_compile_definitions(onboard-platform PUBLIC ONBOARD_HAVE_UINPUT=1)
+    # Wayland virtual keyboard for characters outside the system keymap
+    if(ONBOARD_WITH_WAYLAND)
+        pkg_check_modules(WAYLAND_CLIENT IMPORTED_TARGET wayland-client xkbcommon)
+        if(WAYLAND_CLIENT_FOUND)
+            target_sources(onboard-platform PRIVATE src/platform/wayland_vkbd.cpp)
+            target_link_libraries(onboard-platform PUBLIC PkgConfig::WAYLAND_CLIENT)
+            target_compile_definitions(onboard-platform PUBLIC ONBOARD_HAVE_WAYLAND_VKBD=1)
+        endif()
+    endif()
 endif()
 
 # --- the application -----------------------------------------------------------
@@ -133,9 +143,11 @@ add_executable(onboard-cpp
     src/ui/key_popup.cpp
     src/ui/keyboard_window.cpp
     src/ui/settings_dialog.cpp
+    src/ui/sound.cpp
+    src/ui/theme_dialog.cpp
     src/ui/window_utils.cpp
 )
-target_link_libraries(onboard-cpp PRIVATE onboard-render onboard-platform PkgConfig::GTK3)
+target_link_libraries(onboard-cpp PRIVATE onboard-render onboard-platform PkgConfig::GTK3 ${CMAKE_DL_LIBS})
 target_compile_definitions(onboard-cpp PRIVATE
     ONBOARD_DATA_DIR="${ONBOARD_DATA_DIR}"
     ONBOARD_VERSION="${PROJECT_VERSION}")
@@ -164,7 +176,7 @@ endif()
 
 # --- install ---------------------------------------------------------------------
 install(TARGETS onboard-cpp onboard-cpp-render RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY data/layouts data/themes data/emojione data/ui DESTINATION ${ONBOARD_DATA_DIR})
+install(DIRECTORY data/layouts data/themes data/emojione data/ui data/sounds DESTINATION ${ONBOARD_DATA_DIR})
 install(FILES data/onboard-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 # Template for the "start at login" option; copy it to /etc/xdg/autostart
 # (as onboard-cpp.desktop) to start the keyboard for every user.
@@ -185,4 +197,4 @@ endif()
 install(FILES data/onboard-cpp.1 data/onboard-cpp-render.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 
 message(STATUS "onboard-cpp ${PROJECT_VERSION}: X11=${ONBOARD_WITH_X11} uinput=${ONBOARD_WITH_UINPUT} "
-               "layer-shell=${HAVE_LAYER_SHELL} atspi=${HAVE_ATSPI}")
+               "layer-shell=${HAVE_LAYER_SHELL} atspi=${HAVE_ATSPI} wayland-vkbd=${WAYLAND_CLIENT_FOUND}")

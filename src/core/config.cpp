@@ -166,6 +166,8 @@ void Config::load_file(const fs::path& file)
     read_bool(k, "keyboard", "touch-feedback-enabled", s.touch_feedback_enabled);
     read_int(k, "keyboard", "touch-feedback-size", s.touch_feedback_size);
     read_bool(k, "keyboard", "show-click-buttons", s.show_click_buttons);
+    read_bool(k, "keyboard", "audio-feedback-enabled", s.audio_feedback_enabled);
+    read_bool(k, "keyboard", "audio-feedback-place-in-space", s.audio_feedback_place_in_space);
     read_double(k, "keyboard", "popup-duration", s.popup_duration);
     if (auto v = get_string(k, "keyboard", "key-synth")) {
         const std::string ks = to_lower(trim(*v));
@@ -180,6 +182,7 @@ void Config::load_file(const fs::path& file)
     }
 
     read_bool(k, "window", "window-state-sticky", s.window_state_sticky);
+    read_int(k, "window", "window-handles", s.window_handles);
     read_double(k, "window", "transparency", s.transparency);
     read_bool(k, "window", "enable-inactive-transparency", s.enable_inactive_transparency);
     read_double(k, "window", "inactive-transparency", s.inactive_transparency);
@@ -256,6 +259,8 @@ bool Config::save() const
     g_key_file_set_boolean(k, "keyboard", "touch-feedback-enabled", s.touch_feedback_enabled);
     g_key_file_set_integer(k, "keyboard", "touch-feedback-size", s.touch_feedback_size);
     g_key_file_set_boolean(k, "keyboard", "show-click-buttons", s.show_click_buttons);
+    g_key_file_set_boolean(k, "keyboard", "audio-feedback-enabled", s.audio_feedback_enabled);
+    g_key_file_set_boolean(k, "keyboard", "audio-feedback-place-in-space", s.audio_feedback_place_in_space);
     g_key_file_set_string(k, "keyboard", "popup-duration", fmt_double(s.popup_duration).c_str());
     const char* synth = s.key_synth == KeySynthKind::XTest    ? "xtest"
                         : s.key_synth == KeySynthKind::UInput ? "uinput"
@@ -270,6 +275,7 @@ bool Config::save() const
     g_key_file_set_boolean(k, "window", "force-to-top", s.force_to_top);
 
     g_key_file_set_boolean(k, "window", "window-state-sticky", s.window_state_sticky);
+    g_key_file_set_integer(k, "window", "window-handles", s.window_handles);
 
     g_key_file_set_string(k, "window", "transparency", fmt_double(s.transparency).c_str());
 

@@ -133,7 +133,53 @@ double KeyboardWindow::frame_width() const
 bool KeyboardWindow::can_move() const
 {
     const Settings& s = app_.settings();
-    return !s.docking_enabled && !(s.window_decoration && !layer_shell_);
+    // docked: the move key drags the keyboard to the other screen edge
+    return s.docking_enabled || !(s.window_decoration && !layer_shell_);
+}
+
+void KeyboardWindow::move_docked(int y)
+{
+    const Settings& s = app_.settings();
+    const GdkRectangle mon = monitor_geometry(false);
+    GdkRectangle r = dock_rect();
+    r.y = std::clamp(y, mon.y, std::max(mon.y, mon.y + mon.height - r.height));
+    docked_drag_y_ = r.y;
+    current_rect_ = r;
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+    if (layer_shell_) {
+        // follow along through the margin of the anchored edge
+        GtkWindow* w = gtkwin(window_);
+        if (s.docking_edge == DockingEdge::Top)
+            gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_TOP, r.y - mon.y);
+        else
+            gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_BOTTOM, mon.y + mon.height - (r.y + r.height));
+        return;
+    }
+#endif
+    (void)s;
+    gtk_window_move(GTK_WINDOW(window_), r.x, r.y);
+}
+
+void KeyboardWindow::end_docked_move()
+{
+    Settings& s = app_.settings();
+    const GdkRectangle mon = monitor_geometry(false);
+    const int center = docked_drag_y_ + dock_rect().height / 2;
+    const DockingEdge edge = center < mon.y + mon.height / 2 ? DockingEdge::Top : DockingEdge::Bottom;
+    if (edge != s.docking_edge) {
+        s.docking_edge = edge;
+        OB_INFO(LOG, "docked to the ", edge == DockingEdge::Top ? "top" : "bottom", " edge");
+    }
+#ifdef ONBOARD_HAVE_LAYER_SHELL
+    if (layer_shell_) {
+        GtkWindow* w = gtkwin(window_);
+        gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_TOP, 0);
+        gtk_layer_set_margin(w, GTK_LAYER_SHELL_EDGE_BOTTOM, 0);
+    }
+#endif
+    apply_position();
+    update_struts();
+    app_.save_config_delayed();
 }
 
 // ---------------------------------------------------------------------------
@@ -237,12 +283,20 @@ GdkRectangle KeyboardWindow::home_rect() const
             aspect = lr.w / lr.h;
     }
 
+    // A saved size covering (nearly) the whole screen isn't a keyboard the
+    // user sized; it's a leftover, e.g. of a docked window.
+    const bool implausible = g.width >= area.width * 0.98 && g.height >= area.height * 0.6;
+    if (implausible && g.x >= 0)
+        OB_INFO(LOG, "ignoring saved window size ", g.width, "x", g.height, " on a ", area.width, "x", area.height,
+                " screen");
+    (void)aspect;
+
     GdkRectangle r;
-    if (g.x < 0 && !o.width) {
-        // First start: a reasonable default size for the monitor.
-        r.width = std::min(area.width, std::max(600, static_cast<int>(area.width * 0.6)));
-        r.height = std::min(static_cast<int>(r.width / aspect + 2 * frame_width()),
-                            static_cast<int>(area.height * 0.45));
+    if ((g.x < 0 || implausible) && !o.width) {
+        // First start: Onboard's default size.
+        const bool portrait = area.width < area.height;
+        r.width = std::min(area.width, portrait ? 600 : 700);
+        r.height = std::min(portrait ? 200 : 205, area.height / 2);
     }
     else {
         r.width = o.width.value_or(g.width);
@@ -251,8 +305,8 @@ GdkRectangle KeyboardWindow::home_rect() const
     r.width = std::clamp(r.width, MIN_WIDTH, std::max(MIN_WIDTH, area.width));
     r.height = std::clamp(r.height, MIN_HEIGHT, std::max(MIN_HEIGHT, area.height));
 
-    const int x = o.x.value_or(g.x);
-    const int y = o.y.value_or(g.y);
+    const int x = o.x.value_or(implausible ? -1 : g.x);
+    const int y = o.y.value_or(implausible ? -1 : g.y);
     if (x < 0 || y < 0) {
         r.x = area.x + (area.width - r.width) / 2;
         r.y = area.y + area.height - r.height;
@@ -276,10 +330,11 @@ GdkRectangle KeyboardWindow::dock_rect() const
         if (!lr.is_empty())
             aspect = lr.w / lr.h;
     }
+    (void)aspect;
     GdkRectangle r;
     r.width = s.dock_expand ? mon.width : home.width;
-    r.height = s.dock_height > 0 ? s.dock_height
-                                 : std::min(static_cast<int>(r.width / aspect), static_cast<int>(mon.height * 0.4));
+    // Onboard's default dock heights
+    r.height = s.dock_height > 0 ? s.dock_height : (mon.width < mon.height ? 200 : 205);
     r.height = std::clamp(r.height, MIN_HEIGHT, std::max(MIN_HEIGHT, mon.height / 2));
     r.x = mon.x + (mon.width - r.width) / 2;
     r.y = s.docking_edge == DockingEdge::Top ? mon.y : mon.y + mon.height - r.height;
@@ -290,11 +345,13 @@ void KeyboardWindow::apply_position()
 {
     const Settings& s = app_.settings();
     const GdkRectangle r = s.docking_enabled ? dock_rect() : home_rect();
+    const GdkRectangle mon = monitor_geometry(false);
+    OB_INFO(LOG, s.docking_enabled ? "docked" : "floating", " at ", r.x, ",", r.y, " ", r.width, "x", r.height,
+            " on a ", mon.width, "x", mon.height, " monitor");
 
 #ifdef ONBOARD_HAVE_LAYER_SHELL
     if (layer_shell_) {
         GtkWindow* w = gtkwin(window_);
-        const GdkRectangle mon = monitor_geometry(false);
         const bool top = s.docking_edge == DockingEdge::Top;
         if (s.docking_enabled) {
             gtk_layer_set_anchor(w, GTK_LAYER_SHELL_EDGE_TOP, top);
@@ -321,6 +378,7 @@ void KeyboardWindow::apply_position()
 void KeyboardWindow::move_resize(const GdkRectangle& r)
 {
     current_rect_ = r;
+    last_move_resize_time_ = g_get_monotonic_time();
     GtkWindow* w = GTK_WINDOW(window_);
     gtk_window_set_default_size(w, r.width, r.height);
 #ifdef ONBOARD_HAVE_LAYER_SHELL
@@ -651,7 +709,11 @@ gboolean KeyboardWindow::on_configure(GtkWidget*, GdkEventConfigure* ev, gpointe
     const GdkRectangle r{ev->x, ev->y, ev->width, ev->height};
     const bool changed = r.x != self->current_rect_.x || r.y != self->current_rect_.y ||
                          r.width != self->current_rect_.width || r.height != self->current_rect_.height;
-    if (changed && self->visible_ && !self->app_.settings().docking_enabled && self->drag_handle_ == Handle::Nothing) {
+    // Configure events of our own moves and resizes (in particular the
+    // full-width docked size arriving after undocking) aren't user changes.
+    const bool own = g_get_monotonic_time() - self->last_move_resize_time_ < 1000000;
+    if (changed && self->visible_ && !own && !self->app_.settings().docking_enabled &&
+        self->drag_handle_ == Handle::Nothing) {
         self->current_rect_ = r;
         // e.g. moved by the window manager
         self->save_geometry_timer_.start_once(1.0, [self] { self->save_geometry(); });
@@ -1180,6 +1242,10 @@ void KeyboardWindow::update_drag(Point root)
         r.height = MIN_HEIGHT;
     }
     if (app_.settings().docking_enabled) {
+        if (drag_handle_ == Handle::Move) {
+            move_docked(drag_start_rect_.y + dy);  // x stays locked, as in Onboard
+            return;
+        }
         app_.settings().dock_height = r.height;
         r = dock_rect();
     }
@@ -1190,6 +1256,12 @@ void KeyboardWindow::end_drag()
 {
     if (drag_handle_ == Handle::Nothing)
         return;
+    if (drag_handle_ == Handle::Move && app_.settings().docking_enabled) {
+        drag_handle_ = Handle::Nothing;
+        set_cursor_for(Handle::Nothing);
+        end_docked_move();
+        return;
+    }
     save_geometry();
     update_struts();
     drag_handle_ = Handle::Nothing;
@@ -1206,7 +1278,7 @@ GdkPoint KeyboardWindow::window_origin() const
     }
     // Layer surfaces are placed through anchors and margins; GTK 3 doesn't
     // know their position, so use the rectangle we asked for.
-    if (app_.settings().docking_enabled) {
+    if (app_.settings().docking_enabled && drag_handle_ != Handle::Move) {
         const GdkRectangle d = dock_rect();
         return {d.x, d.y};
     }

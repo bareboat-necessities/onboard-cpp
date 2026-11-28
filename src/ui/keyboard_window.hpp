@@ -60,6 +60,8 @@ public:
     /// Re-apply window type, decoration, docking and transparency settings.
     void apply_window_settings();
     void invalidate_for_resize();
+    void move_docked(int y);
+    void end_docked_move();
     void close_key_popup();
     /// Close the popup from within its own event handlers.
     void close_key_popup_later(double delay);
@@ -154,6 +156,8 @@ private:
     guint32 last_click_time_ = 0;
     Key* hover_key_ = nullptr;
     bool inactive_ = false;  // inactive transparency applies
+    gint64 last_move_resize_time_ = 0;
+    int docked_drag_y_ = 0;  // dragging a docked keyboard (move key)
     Timer inactive_timer_;
 
     // move/resize

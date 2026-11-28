@@ -4,6 +4,8 @@
 
 #include "settings_dialog.hpp"
 
+#include "scanner_dialog.hpp"
+
 #include "application.hpp"
 #include "autostart.hpp"
 #include "theme_dialog.hpp"
@@ -56,7 +58,7 @@ constexpr const char* UNSUPPORTED[] = {
     "tablet_mode_leave_key_entry", "entry1", "entry2", "keyboard_device_detection_enabled_toggle",
     "keyboard_detection_devices_view",
     // Universal Access
-    "scanner_enabled", "scanner_settings", "hover_click_frame", "hide_click_type_window_toggle",
+    "hover_click_frame", "hide_click_type_window_toggle",
     "enable_click_type_window_on_exit_toggle",
 };
 
@@ -290,6 +292,15 @@ bool SettingsDialog::build()
         "spell_check_backend_combobox", [&s] { return s.spell_check_backend; },
         [&s](const std::string& id) { s.spell_check_backend = id; });
 
+    // Universal Access
+    bind_check("scanner_enabled", [&s] { return s.scanner_enabled; }, [&s](bool v) { s.scanner_enabled = v; });
+    if (GtkWidget* b = w("scanner_settings"))
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+                             auto* self = static_cast<SettingsDialog*>(d);
+                             run_scanner_dialog(self->app(), GTK_WINDOW(self->window()));
+                         }),
+                         this);
+
     // show what Onboard would do by default in the insensitive combos
     for (const auto& [id, value] : {std::pair{"status_icon_provider_combobox", "0"},
                                     {"status_icon_left_click_action_combobox", "0"},
@@ -415,6 +426,7 @@ void SettingsDialog::update_dependent_widgets()
     };
     sensitive("docking_settings_button", s.docking_enabled);
     sensitive("word_suggestions_general_box1", s.word_suggestions_enabled);
+    sensitive("scanner_settings", s.scanner_enabled);
     sensitive("pause_learning_button_toggle", s.auto_learn);
     sensitive("background_transparency_spinbutton", !s.transparent_background);
     sensitive("inactive_transparency_spinbutton", s.enable_inactive_transparency);

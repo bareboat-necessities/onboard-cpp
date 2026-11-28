@@ -10,6 +10,7 @@
 
 #include "config.hpp"
 #include "layout.hpp"
+#include "scanner.hpp"
 #include "word_suggestions.hpp"
 #include "timer.hpp"
 
@@ -192,6 +193,10 @@ public:
     /// Latch Shift for the next character (auto-capitalization).
     void request_capitalization();
     WordSuggestions& word_suggestions() { return *word_suggestions_; }
+    /// The scanner, if scanning is enabled.
+    Scanner* scanner() const { return scanner_.get(); }
+    /// Enable/disable scanning and apply its settings.
+    void apply_scanner_settings();
     void insert_snippet_or_edit(int snippet_id, KeyboardView* view);
 
     // --- modifiers --------------------------------------------------------------------
@@ -342,6 +347,7 @@ private:
 
     std::map<const Key*, std::unique_ptr<ButtonController>> controllers_;
     std::unique_ptr<WordSuggestions> word_suggestions_;
+    std::unique_ptr<Scanner> scanner_;  // last: refers to keys, goes first
 
     friend class ButtonController;
     friend class BCLayer;

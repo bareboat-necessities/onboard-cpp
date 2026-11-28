@@ -16,6 +16,7 @@
 
 #include <gtk/gtk.h>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -29,6 +30,7 @@ class AutoShow;
 class SettingsDialog;
 class Sound;
 class PipeSpellChecker;
+class SwitchDevice;
 
 struct CommandLineOptions {
     std::string layout;
@@ -77,6 +79,9 @@ public:
     const CommandLineOptions& options() const { return options_; }
     KeyboardWindow* keyboard_window() { return window_.get(); }
     ClickSimulator* click_simulator() const { return click_sim_.get(); }
+    /// The scanner dialog learning a switch: gets the next switch press
+    /// (X button number or keycode) instead of the scanner.
+    std::function<void(int detail, bool is_button)> switch_capture;
 
 private:
     bool load_theme();
@@ -84,6 +89,7 @@ private:
     void sync_modifiers();
     void init_click_simulator();
     void update_typing_assistance();
+    void update_scanner();
     static void on_keys_changed(GdkKeymap* keymap, gpointer self);
     static void on_state_changed(GdkKeymap* keymap, gpointer self);
 
@@ -104,6 +110,8 @@ private:
     std::unique_ptr<SettingsDialog> settings_dialog_;
     std::unique_ptr<TextContext> text_context_;
     std::unique_ptr<PipeSpellChecker> spell_checker_;
+    std::unique_ptr<SwitchDevice> switch_device_;
+    std::string switch_device_key_;  // name + detach of the open device
     Timer reload_timer_;
     Timer save_timer_;
     gulong keys_changed_id_ = 0;

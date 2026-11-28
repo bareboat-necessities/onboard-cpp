@@ -98,6 +98,7 @@ private:
         Timer long_press_timer;
         CharacterPalette* palette = nullptr;  // scrolling a palette (maybe)
         Timer palette_timer;                  // deferred key press in a palette
+        bool scanner_switch = false;          // a switch press for the scanner
     };
     static constexpr double PALETTE_PRESS_DELAY = 0.35;  // s, like Onboard
 

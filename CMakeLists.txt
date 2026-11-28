@@ -88,6 +88,7 @@ add_library(onboard-core STATIC
     src/core/layout_loader.cpp
     src/core/lm.cpp
     src/core/log.cpp
+    src/core/scanner.cpp
     src/core/theme.cpp
     src/core/tokenizer.cpp
     src/core/unicode_data.cpp
@@ -112,6 +113,7 @@ target_compile_options(onboard-render PRIVATE ${WARNINGS})
 add_library(onboard-platform STATIC
     src/platform/keymap_gdk.cpp
     src/platform/key_synth.cpp
+    src/platform/switch_device.cpp
 )
 target_link_libraries(onboard-platform PUBLIC onboard-core PkgConfig::GTK3)
 target_compile_options(onboard-platform PRIVATE ${WARNINGS})
@@ -145,6 +147,7 @@ add_executable(onboard-cpp
     src/ui/icon_palette.cpp
     src/ui/key_popup.cpp
     src/ui/keyboard_window.cpp
+    src/ui/scanner_dialog.cpp
     src/ui/settings_dialog.cpp
     src/ui/sound.cpp
     src/ui/spell_checker.cpp
@@ -174,7 +177,7 @@ target_compile_definitions(onboard-cpp-render PRIVATE ONBOARD_DATA_DIR="${ONBOAR
 if(ONBOARD_BUILD_TESTS)
     enable_testing()
     add_executable(onboard-tests tests/test_main.cpp tests/test_core.cpp tests/test_keyboard.cpp
-                   tests/test_lm.cpp tests/test_word_suggestions.cpp)
+                   tests/test_lm.cpp tests/test_word_suggestions.cpp tests/test_scanner.cpp)
     target_link_libraries(onboard-tests PRIVATE onboard-core)
     target_compile_definitions(onboard-tests PRIVATE ONBOARD_SOURCE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
     add_test(NAME onboard-tests COMMAND onboard-tests)

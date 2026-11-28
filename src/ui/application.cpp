@@ -14,6 +14,7 @@
 #include "keyboard_window.hpp"
 #include "platform/click_sim.hpp"
 #include "platform/key_synth.hpp"
+#include "platform/switch_device.hpp"
 #include "settings_dialog.hpp"
 #include "sound.hpp"
 #include "spell_checker.hpp"
@@ -58,6 +59,7 @@ Application::~Application()
     }
     text_context_.reset();
     spell_checker_.reset();
+    switch_device_.reset();
     click_sim_.reset();
     settings_dialog_.reset();
     auto_show_.reset();
@@ -93,6 +95,7 @@ bool Application::init()
                       std::filesystem::path(g_get_user_data_dir()) / "onboard" / "models");
     ws.text_extents = [this](const std::string& text) { return renderer_->text_base_extents(text); };
     update_typing_assistance();
+    update_scanner();
 
     window_ = std::make_unique<KeyboardWindow>(*this);
     if (!load_layout())
@@ -297,7 +300,36 @@ void Application::apply_settings()
         auto_show_.reset();
 
     update_typing_assistance();
+    update_scanner();
     save_config_delayed();
+}
+
+void Application::update_scanner()
+{
+    const Settings& s = settings();
+    keyboard_->apply_scanner_settings();
+    const bool want_device = s.scanner_enabled && s.scanner_device_name != "Default";
+    const std::string key = want_device ? s.scanner_device_name + (s.scanner_device_detach ? ":detach" : "") : "";
+    if (key == switch_device_key_)
+        return;
+    switch_device_.reset();
+    switch_device_key_ = key;
+    if (!want_device)
+        return;
+    switch_device_ = SwitchDevice::open(s.scanner_device_name, s.scanner_device_detach,
+                                        [this](int detail, bool pressed, bool is_button) {
+                                            if (switch_capture) {
+                                                if (pressed)
+                                                    switch_capture(detail, is_button);
+                                                return;
+                                            }
+                                            if (Scanner* sc = keyboard_->scanner()) {
+                                                if (is_button)
+                                                    sc->handle_button(detail, pressed);
+                                                else
+                                                    sc->handle_key(detail, pressed);
+                                            }
+                                        });
 }
 
 void Application::update_typing_assistance()

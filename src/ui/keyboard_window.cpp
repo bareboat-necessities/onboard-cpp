@@ -889,6 +889,16 @@ void KeyboardWindow::sequence_begin(GdkEventSequence* id, bool touch, int button
         }
     }
 
+    // While scanning, the keyboard is a big switch (device "Default").
+    // With a switch device, clicks don't press keys either (as Onboard).
+    if (Scanner* scanner = keyboard_.scanner()) {
+        s->scanner_switch = true;
+        if (app_.settings().scanner_device_name == "Default")
+            scanner->handle_button(touch ? 1 : button, true);
+        current_sequence_ = nullptr;
+        return;
+    }
+
     // Emoji/symbol palettes scroll by dragging. On a character, wait a
     // moment whether this turns into scrolling before pressing the key.
     if (CharacterPalette* palette = keyboard_.palette_at(p)) {
@@ -1043,6 +1053,12 @@ void KeyboardWindow::sequence_end(GdkEventSequence* id, Point p, Point root, gui
     seq->point = p;
     seq->root = root;
     seq->long_press_timer.stop();
+
+    if (seq->scanner_switch) {
+        if (Scanner* scanner = keyboard_.scanner(); scanner && app_.settings().scanner_device_name == "Default")
+            scanner->handle_button(seq->is_touch ? 1 : seq->button, false);
+        return;
+    }
 
     if (seq->palette) {
         seq->palette_timer.stop();

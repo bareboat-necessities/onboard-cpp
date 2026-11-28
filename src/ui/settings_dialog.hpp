@@ -30,6 +30,8 @@ public:
 
     /// Show the dialog, building it if needed.
     void present();
+    Application& app() { return app_; }
+    GtkWidget* window() const { return window_; }
 
     /// One widget bound to a setting.
     struct Binding {

@@ -432,6 +432,8 @@ void Keyboard::reset()
 void Keyboard::set_layout(std::unique_ptr<LayoutRoot> layout, const ColorScheme* color_scheme)
 {
     reset();
+    if (scanner_)
+        scanner_->forget_keys();
     palettes_.clear();  // they refer to the old layout
     layout_.reset();
     layout_ = std::move(layout);
@@ -647,6 +649,8 @@ void Keyboard::commit_ui_updates()
     if (mask & UIMask::LAYOUT)
         for_each_view([&](KeyboardView& v) { v.update_layout(); });
     for_each_view([&](KeyboardView& v) { v.apply_ui_updates(mask); });
+    if (scanner_ && (mask & (UIMask::LAYERS | UIMask::LAYOUT | UIMask::SIZE)))
+        scanner_->update_layer();
     if (mask & UIMask::REDRAW)
         redraw_all();
     invalidated_ui_ = 0;
@@ -1669,6 +1673,19 @@ void Keyboard::unlock_mod(uint32_t mask)
 {
     if (vk_)
         vk_->unlock_mod(mask);
+}
+
+void Keyboard::apply_scanner_settings()
+{
+    if (settings_.scanner_enabled) {
+        if (!scanner_)
+            scanner_ = std::make_unique<Scanner>(*this);
+        else
+            scanner_->apply_settings();
+    }
+    else {
+        scanner_.reset();
+    }
 }
 
 void Keyboard::insert_string(const std::string& text)

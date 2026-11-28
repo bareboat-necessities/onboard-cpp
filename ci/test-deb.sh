@@ -1,0 +1,21 @@
+#!/bin/bash
+# Install a built package into a clean Debian container and smoke-test it.
+#
+#   docker run --rm -v "$PWD":/src -w /src debian:bookworm ci/test-deb.sh dist/onboard-cpp_*.deb
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends "$@" >/dev/null
+
+set -x
+onboard-cpp --version
+onboard-cpp --list-layouts | grep -q '^Compact'
+onboard-cpp --list-themes | grep -q '^Nightshade'
+test -f /usr/lib/udev/rules.d/72-onboard-cpp-uinput.rules
+test -f /usr/share/applications/onboard-cpp.desktop
+onboard-cpp-render -l Compact -t Nightshade -s 900x300 -o /tmp/compact.png
+test -s /tmp/compact.png
+for layout in Small Phone Full-Keyboard Whiteboard; do
+    onboard-cpp-render -l "$layout" -s 800x300 -o "/tmp/$layout.png"
+done

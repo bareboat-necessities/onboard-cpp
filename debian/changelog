@@ -1,0 +1,7 @@
+onboard-cpp (0.1.0) unstable; urgency=medium
+
+  * Initial release: C++20/GTK 3 port of the Onboard on-screen keyboard
+    (layouts, themes, typing logic, popups, docking, D-Bus interface,
+    XTest and uinput key synthesis, layer-shell support for Wayland).
+
+ -- Bareboat Necessities <bareboat-necessities@users.noreply.github.com>  Fri, 27 Nov 2026 21:00:00 +0000

@@ -1,0 +1,41 @@
+Source: onboard-cpp
+Section: x11
+Priority: optional
+Maintainer: Bareboat Necessities <bareboat-necessities@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+               cmake (>= 3.18),
+               ninja-build,
+               pkgconf | pkg-config,
+               libgtk-3-dev (>= 3.22),
+               librsvg2-dev (>= 2.52),
+               libpugixml-dev,
+               libx11-dev,
+               libxtst-dev,
+               libgtk-layer-shell-dev,
+               libatspi2.0-dev,
+Standards-Version: 4.6.2
+Homepage: https://github.com/bareboat-necessities/onboard-cpp
+Vcs-Browser: https://github.com/bareboat-necessities/onboard-cpp
+Vcs-Git: https://github.com/bareboat-necessities/onboard-cpp.git
+Rules-Requires-Root: no
+
+Package: onboard-cpp
+Architecture: any
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+Recommends: at-spi2-core,
+            fonts-dejavu-core | fonts-noto-core | fonts-liberation2,
+            udev,
+Suggests: onboard,
+Description: on-screen keyboard for touch screens (C++ port of Onboard)
+ onboard-cpp is a flexible on-screen keyboard, written in C++ and GTK 3 as a
+ port of the Onboard keyboard. It uses Onboard's layouts and themes and is
+ light enough for single-board computers such as the Raspberry Pi.
+ .
+ Features include sticky modifiers, layers, long-press accent popups,
+ multi-touch, docking, a floating show/hide icon, auto-show on text focus and
+ an Onboard-compatible D-Bus interface. It works on X11 (XTest) and on
+ Wayland compositors with layer-shell support such as labwc, wayfire and
+ sway (typing through uinput).
+ .
+ The package installs alongside Onboard; the command is onboard-cpp.

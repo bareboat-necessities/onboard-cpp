@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # Make /dev/uinput usable for the logged-in user right away (Wayland).
+    if [ -d /run/udev ] && command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules || true
+        if command -v modprobe >/dev/null 2>&1; then
+            modprobe uinput 2>/dev/null || true
+        fi
+        udevadm trigger --action=add --subsystem-match=misc --sysname-match=uinput || true
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

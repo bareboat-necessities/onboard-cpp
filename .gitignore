@@ -1,0 +1,14 @@
+/build/
+/obj-*/
+/debian/onboard-cpp/
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/*.substvars
+/debian/*.log
+compile_commands.json
+/build-*/
+/dist/
+/debian/*.debhelper
+/debian/tmp/
+/onboard-cpp-build-deps_*

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Onboard (C++)
+Name=Onboard Keyboard
 GenericName=On-screen keyboard
 Comment=Start the on-screen keyboard at login
 Exec=onboard-cpp --startup-delay=2

@@ -71,6 +71,9 @@ public:
     virtual void map_primary_click(int button, ClickType type) = 0;
     virtual int button() const = 0;
     virtual ClickType click_type() const = 0;
+    /// The keyboard modifier state changed (e.g. a modifier was latched for
+    /// the mapped click).
+    virtual void modifiers_changed() {}
 
     /// Called when a mapped click was performed or the mapping timed out.
     std::function<void()> on_done;

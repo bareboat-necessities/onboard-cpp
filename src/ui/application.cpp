@@ -237,7 +237,13 @@ void Application::on_keys_changed(GdkKeymap*, gpointer data)
     self->reload_timer_.start_once(0.5, [self] { self->reload_layout(); });
 }
 
-void Application::on_state_changed(GdkKeymap*, gpointer data) { static_cast<Application*>(data)->sync_modifiers(); }
+void Application::on_state_changed(GdkKeymap*, gpointer data)
+{
+    auto* self = static_cast<Application*>(data);
+    self->sync_modifiers();
+    if (self->click_sim_)
+        self->click_sim_->modifiers_changed();
+}
 
 void Application::apply_settings()
 {

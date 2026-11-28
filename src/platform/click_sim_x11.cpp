@@ -65,6 +65,23 @@ public:
         });
     }
 
+    void modifiers_changed() override
+    {
+        // The passive grab matches one modifier combination: follow the
+        // state, e.g. Shift latched on the keyboard after arming.
+        if (!grabbed_)
+            return;
+        const unsigned m = modifier_state();
+        if (m == modifier_)
+            return;
+        ungrab();
+        modifier_ = m;
+        if (!grab()) {
+            OB_WARN(LOG, "failed to grab the primary button");
+            finish(false);
+        }
+    }
+
 private:
     static constexpr std::array<unsigned, 4> IGNORED_MODS{0, LockMask, Mod2Mask, LockMask | Mod2Mask};
 

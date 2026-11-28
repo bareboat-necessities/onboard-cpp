@@ -179,6 +179,12 @@ void Config::load_file(const fs::path& file)
         s.physical_layout = pl == "ansi" ? PhysicalLayout::Ansi : pl == "iso" ? PhysicalLayout::Iso : PhysicalLayout::Auto;
     }
 
+    read_bool(k, "window", "window-state-sticky", s.window_state_sticky);
+    read_double(k, "window", "transparency", s.transparency);
+    read_bool(k, "window", "enable-inactive-transparency", s.enable_inactive_transparency);
+    read_double(k, "window", "inactive-transparency", s.inactive_transparency);
+    read_double(k, "window", "inactive-transparency-delay", s.inactive_transparency_delay);
+    read_int(k, "preferences", "current-page", s.current_settings_page);
     read_bool(k, "window", "force-to-top", s.force_to_top);
     read_bool(k, "window", "window-decoration", s.window_decoration);
     read_bool(k, "window", "transparent-background", s.transparent_background);
@@ -262,6 +268,18 @@ bool Config::save() const
     g_key_file_set_string(k, "keyboard", "physical-layout", pl);
 
     g_key_file_set_boolean(k, "window", "force-to-top", s.force_to_top);
+
+    g_key_file_set_boolean(k, "window", "window-state-sticky", s.window_state_sticky);
+
+    g_key_file_set_string(k, "window", "transparency", fmt_double(s.transparency).c_str());
+
+    g_key_file_set_boolean(k, "window", "enable-inactive-transparency", s.enable_inactive_transparency);
+
+    g_key_file_set_string(k, "window", "inactive-transparency", fmt_double(s.inactive_transparency).c_str());
+
+    g_key_file_set_string(k, "window", "inactive-transparency-delay", fmt_double(s.inactive_transparency_delay).c_str());
+
+    g_key_file_set_integer(k, "preferences", "current-page", s.current_settings_page);
     g_key_file_set_boolean(k, "window", "window-decoration", s.window_decoration);
     g_key_file_set_boolean(k, "window", "transparent-background", s.transparent_background);
     g_key_file_set_string(k, "window", "background-transparency", fmt_double(s.background_transparency).c_str());

@@ -164,7 +164,7 @@ endif()
 
 # --- install ---------------------------------------------------------------------
 install(TARGETS onboard-cpp onboard-cpp-render RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY data/layouts data/themes data/emojione DESTINATION ${ONBOARD_DATA_DIR})
+install(DIRECTORY data/layouts data/themes data/emojione data/ui DESTINATION ${ONBOARD_DATA_DIR})
 install(FILES data/onboard-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 # Template for the "start at login" option; copy it to /etc/xdg/autostart
 # (as onboard-cpp.desktop) to start the keyboard for every user.

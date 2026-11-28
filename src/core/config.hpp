@@ -56,6 +56,11 @@ struct Settings {
     bool show_click_buttons = false;
 
     // [window]
+    bool window_state_sticky = true;  // on all workspaces
+    double transparency = 0.0;        // percent, whole window
+    bool enable_inactive_transparency = false;
+    double inactive_transparency = 50.0;     // percent
+    double inactive_transparency_delay = 1.0;  // s without input
     bool force_to_top = false;
     bool window_decoration = false;
     bool transparent_background = false;
@@ -77,6 +82,9 @@ struct Settings {
 
     // [auto-show]
     bool auto_show_enabled = false;
+
+    // [preferences]
+    int current_settings_page = 0;
 
     // [snippets]
     std::map<int, Snippet> snippets;

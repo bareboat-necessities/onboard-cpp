@@ -53,7 +53,7 @@ done
 grep -q '^KEY ' "$OUT/keys.txt" || echo "e2e: keyboard didn't come up" >&2
 sleep 0.5
 
-key() { grep "^KEY $1 " "$OUT/keys.txt" | head -1 | awk '{print $3, $4}'; }
+key() { grep "^KEY $1 " "$OUT/keys.txt" | tail -1 | awk '{print $3, $4}'; }  # latest layout
 click() {
     local pos
     pos=$(key "$1")

@@ -57,6 +57,21 @@ jobs:
           echo "RSS: ${rss} kB"
           test "$rss" -lt 60000
 
+      - name: End-to-end click helpers and character palettes
+        run: |
+          out=$(BUILD_DIR=build tests/e2e/run.sh \
+                showclick sleep:0.4 secondaryclick sleep:0.3 at:100,50 sleep:0.4 at:120,50 sleep:0.3 \
+                doubleclick sleep:0.3 at:140,60 sleep:0.5 showclick sleep:0.4 \
+                layer2 sleep:0.6 _palette_character0 sleep:0.5 \
+                layer2 sleep:0.5 sublayer1 sleep:0.6 _palette_character1 sleep:0.5)
+          echo "$out"
+          echo "--- onboard.log"; cat build/e2e/onboard.log
+          grep -q 'BUTTON press button=3 at 100,50' <<<"$out"     # secondary click
+          grep -q 'BUTTON press button=1 at 120,50' <<<"$out"     # then back to normal
+          test "$(grep -c 'BUTTON press button=1 at 140,60' <<<"$out")" -eq 2  # double click
+          grep -q 'text=\[😀\]' <<<"$out"
+          grep -q 'text=\[β\]' <<<"$out"
+
   deb:
     name: deb ${{ matrix.distro }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}

@@ -101,6 +101,10 @@ private:
     static gboolean on_motion(GtkWidget*, GdkEventMotion* ev, gpointer self);
     static gboolean on_touch(GtkWidget*, GdkEventTouch* ev, gpointer self);
     static gboolean on_leave(GtkWidget*, GdkEventCrossing* ev, gpointer self);
+    static gboolean on_enter(GtkWidget*, GdkEventCrossing* ev, gpointer self);
+    double current_opacity() const;
+    void set_inactive(bool inactive);
+    void start_inactive_timer();
     static void on_realize(GtkWidget*, gpointer self);
     static void on_screen_changed(GtkWidget*, GdkScreen*, gpointer self);
     static gboolean on_delete(GtkWidget*, GdkEvent*, gpointer self);
@@ -141,6 +145,7 @@ private:
     bool visible_ = false;
     bool layer_shell_ = false;
     bool starting_up_ = true;
+    bool dump_keys_pending_ = true;  // ONBOARD_CPP_DUMP_KEYS test hook
     Rect canvas_rect_;
     std::map<GdkEventSequence*, std::unique_ptr<Sequence>> sequences_;
     Sequence* current_sequence_ = nullptr;
@@ -148,6 +153,8 @@ private:
     Key* last_click_key_ = nullptr;
     guint32 last_click_time_ = 0;
     Key* hover_key_ = nullptr;
+    bool inactive_ = false;  // inactive transparency applies
+    Timer inactive_timer_;
 
     // move/resize
     Handle drag_handle_ = Handle::Nothing;

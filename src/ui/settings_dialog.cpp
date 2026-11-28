@@ -1,3 +1,4 @@
+// Copyright © 2008-2017 Onboard developers (see AUTHORS.onboard)
 // Copyright © 2026 onboard-cpp contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -5,351 +6,729 @@
 
 #include "application.hpp"
 #include "autostart.hpp"
+#include "core/layout_loader.hpp"
+#include "core/log.hpp"
+#include "core/util.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <set>
 
 namespace onboard {
 
+namespace fs = std::filesystem;
+
 namespace {
 
-constexpr int NUM_SNIPPETS = 16;
+constexpr std::string_view LOG = "SettingsDialog";
+constexpr double APPLY_DELAY = 0.3;  // s, debounce live updates
+constexpr const char* NOT_AVAILABLE = "Not available in onboard-cpp yet";
 
-GtkWidget* make_grid()
+/// Strings that Onboard's message catalog translates, when installed.
+const char* tr(const char* s) { return g_dgettext("onboard", s); }
+
+std::string escape_markup(const std::string& s)
 {
-    GtkWidget* grid = gtk_grid_new();
-    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
-    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
-    gtk_container_set_border_width(GTK_CONTAINER(grid), 12);
-    return grid;
+    gchar* e = g_markup_escape_text(s.c_str(), -1);
+    std::string r(e);
+    g_free(e);
+    return r;
 }
 
-void add_row(GtkWidget* grid, int row, const char* label, GtkWidget* widget)
+// Widgets of Onboard's preferences that need features onboard-cpp lacks.
+constexpr const char* UNSUPPORTED[] = {
+    // General
+    "onboard_xembed_toggle", "show_tooltips_toggle", "status_icon_toggle", "status_icon_provider_combobox",
+    "status_icon_left_click_action_combobox",
+    // Window
+    "num_window_handles_combobox", "num_icon_palette_handles_combobox",
+    // Layout, Theme
+    "layout_new_button", "layout_remove_button", "layout_about_button", "new_theme_button", "delete_theme_button",
+    "customize_theme_button", "system_theme_tracking_enabled_toggle",
+    // Keyboard
+    "audio_feedback_enabled_toggle", "audio_feedback_place_in_space_toggle", "upper_case_on_right_click_toggle",
+    "sticky_key_release_on_hide_delay_spinbutton", "touch_input_combobox", "input_event_source_combobox",
+    "inter_key_stroke_delay_spinbutton",
+    // Auto-show
+    "reposition_method_floating_combobox", "reposition_method_docked_combobox", "hide_on_key_press_toggle",
+    "hide_on_key_press_pause_combobox", "tablet_mode_detection_enabled_toggle", "tablet_mode_enter_key_entry",
+    "tablet_mode_leave_key_entry", "entry1", "entry2", "keyboard_device_detection_enabled_toggle",
+    "keyboard_detection_devices_view",
+    // Typing Assistance (word suggestions aren't ported)
+    "word_suggestions_box",
+    // Universal Access
+    "scanner_enabled", "scanner_settings", "hover_click_frame", "hide_click_type_window_toggle",
+    "enable_click_type_window_on_exit_toggle",
+};
+
+enum LayoutCol { COL_NAME, COL_SUMMARY, COL_FILENAME, COL_HAS_ABOUT, COL_SENSITIVE };
+enum SnippetCol { SNIP_NUMBER, SNIP_LABEL, SNIP_TEXT };
+
+void on_check_toggled(GtkToggleButton*, gpointer data)
 {
-    if (label) {
-        GtkWidget* l = gtk_label_new(label);
-        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
-        gtk_grid_attach(GTK_GRID(grid), l, 0, row, 1, 1);
-        gtk_widget_set_hexpand(widget, TRUE);
-        gtk_grid_attach(GTK_GRID(grid), widget, 1, row, 1, 1);
-    }
-    else {
-        gtk_grid_attach(GTK_GRID(grid), widget, 0, row, 2, 1);
-    }
+    auto* b = static_cast<SettingsDialog::Binding*>(data);
+    b->store();
 }
 
-GtkWidget* combo(std::initializer_list<const char*> items, int active)
+void on_value_changed(GtkWidget*, gpointer data)
 {
-    GtkWidget* c = gtk_combo_box_text_new();
-    for (const char* item : items)
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(c), item);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(c), active);
-    return c;
+    auto* b = static_cast<SettingsDialog::Binding*>(data);
+    b->store();
 }
-
-bool active(GtkWidget* w) { return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w)); }
 
 }  // namespace
 
-SettingsDialog::SettingsDialog(Application& app) : app_(app)
-{
-    dialog_ = gtk_dialog_new_with_buttons("Onboard Preferences", nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, "_Close",
-                                          GTK_RESPONSE_CLOSE, nullptr);
-    g_object_ref_sink(dialog_);
-    gtk_window_set_icon_name(GTK_WINDOW(dialog_), "onboard-cpp");
-    gtk_window_set_default_size(GTK_WINDOW(dialog_), 480, 420);
-
-    updating_ = true;
-    GtkWidget* notebook = gtk_notebook_new();
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_general_page(), gtk_label_new("General"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_window_page(), gtk_label_new("Window"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_keyboard_page(), gtk_label_new("Keyboard"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), build_snippets_page(), gtk_label_new("Snippets"));
-    GtkWidget* content = gtk_dialog_get_content_area(GTK_DIALOG(dialog_));
-    gtk_box_pack_start(GTK_BOX(content), notebook, TRUE, TRUE, 0);
-    updating_ = false;
-
-    g_signal_connect(dialog_, "response", G_CALLBACK(on_response), this);
-    g_signal_connect(dialog_, "delete-event", G_CALLBACK(gtk_widget_hide_on_delete), nullptr);
-}
-
-void SettingsDialog::on_start_at_login_toggled(GtkToggleButton* button, gpointer data)
-{
-    auto* self = static_cast<SettingsDialog*>(data);
-    const bool want = gtk_toggle_button_get_active(button);
-    if (!set_autostart_enabled(want, self->app_.config().data_dir() / "onboard-cpp-autostart.desktop")) {
-        g_signal_handlers_block_by_func(button, reinterpret_cast<gpointer>(on_start_at_login_toggled), data);
-        gtk_toggle_button_set_active(button, is_autostart_enabled());
-        g_signal_handlers_unblock_by_func(button, reinterpret_cast<gpointer>(on_start_at_login_toggled), data);
-    }
-}
+SettingsDialog::SettingsDialog(Application& app) : app_(app) {}
 
 SettingsDialog::~SettingsDialog()
 {
-    if (apply_source_)
-        g_source_remove(apply_source_);
-    gtk_widget_destroy(dialog_);
-    g_object_unref(dialog_);
+    if (apply_timer_.is_running()) {
+        apply_timer_.stop();
+        app_.apply_settings();
+    }
+    teardown();
+}
+
+GtkWidget* SettingsDialog::w(const char* id) const
+{
+    GObject* o = builder_ ? gtk_builder_get_object(builder_, id) : nullptr;
+    return o && GTK_IS_WIDGET(o) ? GTK_WIDGET(o) : nullptr;
 }
 
 void SettingsDialog::present()
 {
-    gtk_widget_show_all(dialog_);
-    gtk_window_present(GTK_WINDOW(dialog_));
+    teardown_timer_.stop();
+    if (!window_ && !build())
+        return;
+    gtk_window_present(GTK_WINDOW(window_));
 }
 
-GtkWidget* SettingsDialog::build_general_page()
+bool SettingsDialog::build()
 {
-    const Settings& s = app_.settings();
-    GtkWidget* grid = make_grid();
-    int row = 0;
-
-    layout_combo_ = gtk_combo_box_text_new();
-    for (const auto& info : app_.config().list_layouts()) {
-        layout_names_.push_back(info.filename.stem().string());
-        const std::string text = info.summary.empty() ? info.id : info.id + " – " + info.summary;
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(layout_combo_), text.c_str());
-        if (layout_names_.back() == s.layout || info.id == s.layout)
-            gtk_combo_box_set_active(GTK_COMBO_BOX(layout_combo_), static_cast<int>(layout_names_.size()) - 1);
+    const fs::path ui = app_.config().data_dir() / "ui" / "settings.ui";
+    builder_ = gtk_builder_new();
+    gtk_builder_set_translation_domain(builder_, "onboard");  // Onboard's translations, if installed
+    GError* error = nullptr;
+    if (!gtk_builder_add_from_file(builder_, ui.c_str(), &error)) {
+        OB_WARN(LOG, "loading ", ui.string(), " failed: ", error ? error->message : "?");
+        g_clear_error(&error);
+        g_clear_object(&builder_);
+        return false;
     }
-    add_row(grid, row++, "Layout", layout_combo_);
-
-    theme_combo_ = gtk_combo_box_text_new();
-    for (const auto& [base, name] : app_.config().list_themes()) {
-        theme_names_.push_back(base);
-        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(theme_combo_), name.c_str());
-        if (base == s.theme || name == s.theme)
-            gtk_combo_box_set_active(GTK_COMBO_BOX(theme_combo_), static_cast<int>(theme_names_.size()) - 1);
+    window_ = w("settings_window");
+    if (!window_) {
+        g_clear_object(&builder_);
+        return false;
     }
-    add_row(grid, row++, "Theme", theme_combo_);
+    gtk_window_set_title(GTK_WINDOW(window_), tr("Onboard Preferences"));
+    gtk_window_set_icon_name(GTK_WINDOW(window_), "onboard-cpp");
+    gtk_window_set_keep_above(GTK_WINDOW(window_), TRUE);  // the keyboard is kept above too
+    g_signal_connect(window_, "response", G_CALLBACK(on_response), this);
+    g_signal_connect(window_, "delete-event", G_CALLBACK(on_delete), this);
+    if (GtkWidget* close = w("close_button"))
+        g_signal_connect_swapped(close, "clicked", G_CALLBACK(+[](gpointer self) {
+                                     on_response(nullptr, GTK_RESPONSE_CLOSE, self);
+                                 }),
+                                 this);
 
-    secondary_labels_ = gtk_check_button_new_with_label("Show secondary labels");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(secondary_labels_), s.show_secondary_labels);
-    add_row(grid, row++, nullptr, secondary_labels_);
-
-    touch_feedback_ = gtk_check_button_new_with_label("Show enlarged key label while pressing (touch feedback)");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(touch_feedback_), s.touch_feedback_enabled);
-    add_row(grid, row++, nullptr, touch_feedback_);
-
-    icon_palette_ = gtk_check_button_new_with_label("Show floating icon when the keyboard is hidden");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(icon_palette_), s.icon_palette_enabled);
-    add_row(grid, row++, nullptr, icon_palette_);
-
-    auto_show_ = gtk_check_button_new_with_label("Auto-show when editing text (AT-SPI)");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(auto_show_), s.auto_show_enabled);
-    add_row(grid, row++, nullptr, auto_show_);
-
-    start_hidden_ = gtk_check_button_new_with_label("Start hidden");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(start_hidden_), s.start_hidden);
-    add_row(grid, row++, nullptr, start_hidden_);
-
-    start_at_login_ = gtk_check_button_new_with_label("Start automatically at login");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(start_at_login_), is_autostart_enabled());
-    add_row(grid, row++, nullptr, start_at_login_);
-    g_signal_connect(start_at_login_, "toggled", G_CALLBACK(on_start_at_login_toggled), this);
-
-    for (GtkWidget* w : {layout_combo_, theme_combo_})
-        g_signal_connect(w, "changed", G_CALLBACK(on_changed), this);
-    for (GtkWidget* w : {secondary_labels_, touch_feedback_, icon_palette_, auto_show_, start_hidden_})
-        g_signal_connect(w, "toggled", G_CALLBACK(on_changed), this);
-    return grid;
-}
-
-GtkWidget* SettingsDialog::build_window_page()
-{
-    const Settings& s = app_.settings();
-    GtkWidget* grid = make_grid();
-    int row = 0;
-
-    docking_ = gtk_check_button_new_with_label("Dock to screen edge");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(docking_), s.docking_enabled);
-    add_row(grid, row++, nullptr, docking_);
-    docking_edge_ = combo({"Bottom", "Top"}, s.docking_edge == DockingEdge::Top ? 1 : 0);
-    add_row(grid, row++, "Docking edge", docking_edge_);
-    dock_expand_ = gtk_check_button_new_with_label("Expand docked keyboard to the full screen width");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(dock_expand_), s.dock_expand);
-    add_row(grid, row++, nullptr, dock_expand_);
-    shrink_workarea_ = gtk_check_button_new_with_label("Docked keyboard reserves screen space (struts)");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(shrink_workarea_), s.docking_shrink_workarea);
-    add_row(grid, row++, nullptr, shrink_workarea_);
-    force_to_top_ = gtk_check_button_new_with_label("Force keyboard to top (X11 override redirect)");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(force_to_top_), s.force_to_top);
-    add_row(grid, row++, nullptr, force_to_top_);
-    decoration_ = gtk_check_button_new_with_label("Show window decoration");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(decoration_), s.window_decoration);
-    add_row(grid, row++, nullptr, decoration_);
-    transparent_bg_ = gtk_check_button_new_with_label("Transparent background");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(transparent_bg_), s.transparent_background);
-    add_row(grid, row++, nullptr, transparent_bg_);
-    transparency_ = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);
-    gtk_range_set_value(GTK_RANGE(transparency_), s.background_transparency);
-    add_row(grid, row++, "Background transparency", transparency_);
-    keep_aspect_ = gtk_check_button_new_with_label("Keep aspect ratio of the layout");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(keep_aspect_), s.keep_aspect_ratio);
-    add_row(grid, row++, nullptr, keep_aspect_);
-
-    for (GtkWidget* w : {docking_, dock_expand_, shrink_workarea_, force_to_top_, decoration_, transparent_bg_,
-                         keep_aspect_})
-        g_signal_connect(w, "toggled", G_CALLBACK(on_changed), this);
-    g_signal_connect(docking_edge_, "changed", G_CALLBACK(on_changed), this);
-    g_signal_connect(transparency_, "value-changed", G_CALLBACK(on_changed), this);
-    return grid;
-}
-
-GtkWidget* SettingsDialog::build_keyboard_page()
-{
-    const Settings& s = app_.settings();
-    GtkWidget* grid = make_grid();
-    int row = 0;
-
-    key_action_ = combo({"Send key on release (allows long press)", "Send key on press"},
-                        s.default_key_action == KeyAction::SingleStroke ? 1 : 0);
-    add_row(grid, row++, "Key action", key_action_);
-
-    static const char* behaviors[] = {"cycle", "dblclick", "latch", "lock", "push"};
-    const auto it = s.sticky_key_behavior.find("all");
-    const std::string current = it != s.sticky_key_behavior.end() ? it->second : "cycle";
-    int sticky_index = 0;
-    for (int i = 0; i < 5; ++i)
-        if (current == behaviors[i])
-            sticky_index = i;
-    sticky_behavior_ = combo({"Latch, lock, release (cycle)", "Latch, double click locks", "Latch only",
-                              "Lock only", "Push button (no latching)"},
-                             sticky_index);
-    add_row(grid, row++, "Sticky keys", sticky_behavior_);
-
-    long_press_ = gtk_spin_button_new_with_range(0.2, 3.0, 0.1);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(long_press_), s.long_press_delay);
-    add_row(grid, row++, "Long press delay [s]", long_press_);
-
-    key_synth_ = combo({"Automatic", "XTest (X11)", "uinput (Wayland)"},
-                       s.key_synth == KeySynthKind::XTest    ? 1
-                       : s.key_synth == KeySynthKind::UInput ? 2
-                                                             : 0);
-    add_row(grid, row++, "Key synthesis", key_synth_);
-
-    physical_layout_ = combo({"Automatic", "ISO (105 keys)", "ANSI (104 keys)"},
-                             s.physical_layout == PhysicalLayout::Iso    ? 1
-                             : s.physical_layout == PhysicalLayout::Ansi ? 2
-                                                                         : 0);
-    add_row(grid, row++, "Physical layout", physical_layout_);
-
-    for (GtkWidget* w : {key_action_, sticky_behavior_, key_synth_, physical_layout_})
-        g_signal_connect(w, "changed", G_CALLBACK(on_changed), this);
-    g_signal_connect(long_press_, "value-changed", G_CALLBACK(on_changed), this);
-    return grid;
-}
-
-GtkWidget* SettingsDialog::build_snippets_page()
-{
-    const Settings& s = app_.settings();
-    GtkWidget* grid = make_grid();
-    GtkWidget* h1 = gtk_label_new("Label");
-    GtkWidget* h2 = gtk_label_new("Text (\\n for a new line)");
-    gtk_grid_attach(GTK_GRID(grid), h1, 1, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), h2, 2, 0, 1, 1);
-    for (int i = 0; i < NUM_SNIPPETS; ++i) {
-        GtkWidget* num = gtk_label_new(std::to_string(i).c_str());
-        GtkWidget* label = gtk_entry_new();
-        GtkWidget* text = gtk_entry_new();
-        gtk_entry_set_width_chars(GTK_ENTRY(label), 10);
-        gtk_widget_set_hexpand(text, TRUE);
-        if (const auto it = s.snippets.find(i); it != s.snippets.end()) {
-            gtk_entry_set_text(GTK_ENTRY(label), it->second.label.c_str());
-            gtk_entry_set_text(GTK_ENTRY(text), it->second.text.c_str());
-        }
-        gtk_grid_attach(GTK_GRID(grid), num, 0, i + 1, 1, 1);
-        gtk_grid_attach(GTK_GRID(grid), label, 1, i + 1, 1, 1);
-        gtk_grid_attach(GTK_GRID(grid), text, 2, i + 1, 1, 1);
-        g_signal_connect(label, "changed", G_CALLBACK(on_changed), this);
-        g_signal_connect(text, "changed", G_CALLBACK(on_changed), this);
-        snippet_entries_.emplace_back(label, text);
-    }
-    GtkWidget* scrolled = gtk_scrolled_window_new(nullptr, nullptr);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_container_add(GTK_CONTAINER(scrolled), grid);
-    return scrolled;
-}
-
-void SettingsDialog::on_changed(GtkWidget*, gpointer data)
-{
-    auto* self = static_cast<SettingsDialog*>(data);
-    if (!self->updating_)
-        self->schedule_apply();
-}
-
-void SettingsDialog::schedule_apply()
-{
-    // coalesce rapid changes, e.g. typing snippets or dragging the slider
-    if (apply_source_)
-        g_source_remove(apply_source_);
-    apply_source_ = g_timeout_add(
-        300,
-        [](gpointer data) {
-            auto* self = static_cast<SettingsDialog*>(data);
-            self->apply_source_ = 0;
-            self->apply();
-            return G_SOURCE_REMOVE;
-        },
-        this);
-}
-
-void SettingsDialog::apply()
-{
+    loading_ = true;
     Settings& s = app_.settings();
 
-    const int li = gtk_combo_box_get_active(GTK_COMBO_BOX(layout_combo_));
-    if (li >= 0 && li < static_cast<int>(layout_names_.size()))
-        s.layout = layout_names_[static_cast<size_t>(li)];
-    const int ti = gtk_combo_box_get_active(GTK_COMBO_BOX(theme_combo_));
-    if (ti >= 0 && ti < static_cast<int>(theme_names_.size()))
-        s.theme = theme_names_[static_cast<size_t>(ti)];
-    s.show_secondary_labels = active(secondary_labels_);
-    s.touch_feedback_enabled = active(touch_feedback_);
-    s.icon_palette_enabled = active(icon_palette_);
-    s.auto_show_enabled = active(auto_show_);
-    s.start_hidden = active(start_hidden_);
-
-    s.docking_enabled = active(docking_);
-    s.docking_edge = gtk_combo_box_get_active(GTK_COMBO_BOX(docking_edge_)) == 1 ? DockingEdge::Top : DockingEdge::Bottom;
-    s.dock_expand = active(dock_expand_);
-    s.docking_shrink_workarea = active(shrink_workarea_);
-    s.force_to_top = active(force_to_top_);
-    s.window_decoration = active(decoration_);
-    s.transparent_background = active(transparent_bg_);
-    s.background_transparency = gtk_range_get_value(GTK_RANGE(transparency_));
-    s.keep_aspect_ratio = active(keep_aspect_);
-
-    s.default_key_action =
-        gtk_combo_box_get_active(GTK_COMBO_BOX(key_action_)) == 1 ? KeyAction::SingleStroke : KeyAction::DelayedStroke;
-    static const char* behaviors[] = {"cycle", "dblclick", "latch", "lock", "push"};
-    const int bi = std::clamp(gtk_combo_box_get_active(GTK_COMBO_BOX(sticky_behavior_)), 0, 4);
-    s.sticky_key_behavior["all"] = behaviors[bi];
-    s.long_press_delay = gtk_spin_button_get_value(GTK_SPIN_BUTTON(long_press_));
-    const int ki = gtk_combo_box_get_active(GTK_COMBO_BOX(key_synth_));
-    s.key_synth = ki == 1 ? KeySynthKind::XTest : ki == 2 ? KeySynthKind::UInput : KeySynthKind::Auto;
-    const int pi = gtk_combo_box_get_active(GTK_COMBO_BOX(physical_layout_));
-    s.physical_layout = pi == 1 ? PhysicalLayout::Iso : pi == 2 ? PhysicalLayout::Ansi : PhysicalLayout::Auto;
-
-    s.snippets.clear();
-    for (size_t i = 0; i < snippet_entries_.size(); ++i) {
-        const std::string label = gtk_entry_get_text(GTK_ENTRY(snippet_entries_[i].first));
-        const std::string text = gtk_entry_get_text(GTK_ENTRY(snippet_entries_[i].second));
-        if (!text.empty())
-            s.snippets[static_cast<int>(i)] = {label.empty() ? text : label, text};
+    // --- General -------------------------------------------------------------
+    for (const char* id : {"auto_show_toggle1", "auto_show_toggle2"})
+        bind_check(id, [&s] { return s.auto_show_enabled; }, [&s](bool v) { s.auto_show_enabled = v; });
+    bind_check("start_minimized_toggle", [&s] { return s.start_hidden; }, [&s](bool v) { s.start_hidden = v; });
+    bind_check("icon_palette_toggle", [&s] { return s.icon_palette_enabled; },
+               [&s](bool v) { s.icon_palette_enabled = v; });
+    // Not in Onboard's dialog: start at login (Onboard relies on the desktop).
+    if (GtkWidget* start = w("start_minimized_toggle"); start && GTK_IS_BOX(gtk_widget_get_parent(start))) {
+        GtkWidget* box = gtk_widget_get_parent(start);
+        GtkWidget* login = gtk_check_button_new_with_mnemonic("Start automatically at _login");
+        gtk_box_pack_start(GTK_BOX(box), login, FALSE, FALSE, 0);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(login), is_autostart_enabled());
+        g_signal_connect(login, "toggled", G_CALLBACK(+[](GtkToggleButton* b, gpointer self) {
+                             auto* d = static_cast<SettingsDialog*>(self);
+                             if (!set_autostart_enabled(gtk_toggle_button_get_active(b),
+                                                        d->app_.config().data_dir() / "onboard-cpp-autostart.desktop"))
+                                 gtk_toggle_button_set_active(b, is_autostart_enabled());
+                         }),
+                         this);
     }
 
-    app_.apply_settings();
+    // --- Window --------------------------------------------------------------
+    bind_check("docking_enabled_toggle", [&s] { return s.docking_enabled; }, [&s](bool v) { s.docking_enabled = v; });
+    if (GtkWidget* b = w("docking_settings_button"))
+        g_signal_connect_swapped(b, "clicked", G_CALLBACK(+[](gpointer self) {
+                                     static_cast<SettingsDialog*>(self)->show_docking_dialog();
+                                 }),
+                                 this);
+    bind_check("window_decoration_toggle", [&s] { return s.window_decoration; },
+               [&s](bool v) { s.window_decoration = v; });
+    bind_check("window_state_sticky_toggle", [&s] { return s.window_state_sticky; },
+               [&s](bool v) { s.window_state_sticky = v; });
+    bind_check("force_to_top_toggle", [&s] { return s.force_to_top; }, [&s](bool v) { s.force_to_top = v; });
+    bind_check("keep_aspect_ratio_toggle", [&s] { return s.keep_aspect_ratio; },
+               [&s](bool v) { s.keep_aspect_ratio = v; });
+    bind_spin("transparency_spinbutton", [&s] { return s.transparency; }, [&s](double v) { s.transparency = v; });
+    bind_spin("background_transparency_spinbutton", [&s] { return s.background_transparency; },
+              [&s](double v) { s.background_transparency = v; });
+    bind_check("transparent_background_toggle", [&s] { return s.transparent_background; },
+               [&s](bool v) { s.transparent_background = v; });
+    bind_check("enable_inactive_transparency_toggle", [&s] { return s.enable_inactive_transparency; },
+               [&s](bool v) { s.enable_inactive_transparency = v; });
+    bind_spin("inactive_transparency_spinbutton", [&s] { return s.inactive_transparency; },
+              [&s](double v) { s.inactive_transparency = v; });
+    bind_spin("inactive_transparency_delay_spinbutton", [&s] { return s.inactive_transparency_delay; },
+              [&s](double v) { s.inactive_transparency_delay = v; });
+
+    // --- Layout, Theme, Snippets -----------------------------------------------
+    init_layout_page();
+    bind_combo(
+        "physical_layout_combobox",
+        [&s] {
+            return std::string(s.physical_layout == PhysicalLayout::Iso    ? "1"
+                               : s.physical_layout == PhysicalLayout::Ansi ? "2"
+                                                                           : "0");
+        },
+        [&s](const std::string& id) {
+            s.physical_layout = id == "1" ? PhysicalLayout::Iso : id == "2" ? PhysicalLayout::Ansi : PhysicalLayout::Auto;
+        });
+    init_theme_page();
+    init_snippet_page();
+
+    // --- Keyboard --------------------------------------------------------------
+    bind_check("touch_feedback_enabled_toggle", [&s] { return s.touch_feedback_enabled; },
+               [&s](bool v) { s.touch_feedback_enabled = v; });
+    bind_spin("touch_feedback_size_scale", [&s] { return static_cast<double>(s.touch_feedback_size); },
+              [this, &s](double v) {
+                  s.touch_feedback_size = v < 20.0 ? 0 : static_cast<int>(std::lround(v));  // 0: automatic
+                  update_dependent_widgets();
+              });
+    bind_check("show_secondary_labels_toggle", [&s] { return s.show_secondary_labels; },
+               [&s](bool v) { s.show_secondary_labels = v; });
+    bind_combo(
+        "default_key_action_combobox",
+        [&s] { return std::string(s.default_key_action == KeyAction::SingleStroke ? "0" : "1"); },
+        [&s](const std::string& id) {
+            s.default_key_action = id == "0" ? KeyAction::SingleStroke : KeyAction::DelayedStroke;
+        });
+    bind_combo(
+        "sticky_key_behavior_combobox",
+        [&s] {
+            const auto it = s.sticky_key_behavior.find("all");
+            return it != s.sticky_key_behavior.end() ? it->second : std::string("cycle");
+        },
+        [&s](const std::string& id) { s.sticky_key_behavior["all"] = id; });
+    bind_spin("sticky_key_release_delay_spinbutton", [&s] { return s.sticky_key_release_delay; },
+              [&s](double v) { s.sticky_key_release_delay = v; });
+    bind_spin("popup_duration_spinbutton", [&s] { return s.popup_duration; }, [&s](double v) { s.popup_duration = v; });
+    // AT-SPI key synthesis isn't ported: drop that choice
+    if (GObject* model = gtk_builder_get_object(builder_, "_key_synth_liststore"); model && GTK_IS_LIST_STORE(model)) {
+        GtkTreeIter it;
+        bool valid = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(model), &it);
+        while (valid) {
+            gchar* id = nullptr;
+            gtk_tree_model_get(GTK_TREE_MODEL(model), &it, 0, &id, -1);
+            const bool atspi = id && std::string_view(id) == "3";
+            g_free(id);
+            valid = atspi ? gtk_list_store_remove(GTK_LIST_STORE(model), &it)
+                          : gtk_tree_model_iter_next(GTK_TREE_MODEL(model), &it);
+        }
+    }
+    bind_combo(
+        "key_synth_combobox",
+        [&s] {
+            return std::string(s.key_synth == KeySynthKind::XTest    ? "1"
+                               : s.key_synth == KeySynthKind::UInput ? "2"
+                                                                     : "0");
+        },
+        [&s](const std::string& id) {
+            s.key_synth = id == "1" ? KeySynthKind::XTest : id == "2" ? KeySynthKind::UInput : KeySynthKind::Auto;
+        });
+
+    // show what Onboard would do by default in the insensitive combos
+    for (const auto& [id, value] : {std::pair{"status_icon_provider_combobox", "0"},
+                                    {"status_icon_left_click_action_combobox", "0"},
+                                    {"num_window_handles_combobox", "0"},
+                                    {"num_icon_palette_handles_combobox", "0"},
+                                    {"touch_input_combobox", "2"},
+                                    {"input_event_source_combobox", "0"},
+                                    {"reposition_method_floating_combobox", "0"},
+                                    {"reposition_method_docked_combobox", "0"},
+                                    {"hide_on_key_press_pause_combobox", "0"}})
+        if (GtkWidget* combo = w(id); combo && GTK_IS_COMBO_BOX(combo))
+            gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), value);
+    for (const char* id : UNSUPPORTED)
+        unsupported(id);
+
+    init_pages();
+    loading_ = false;
+    gtk_widget_show_all(window_);
+    update_dependent_widgets();
+    return true;
 }
 
-void SettingsDialog::on_response(GtkDialog* dialog, int, gpointer data)
+void SettingsDialog::teardown()
+{
+    bindings_.clear();
+    if (window_) {
+        g_signal_handlers_disconnect_by_data(window_, this);
+        gtk_widget_destroy(window_);
+        window_ = nullptr;
+    }
+    g_clear_object(&builder_);
+    layout_store_ = nullptr;
+    theme_store_ = nullptr;
+    snippet_store_ = nullptr;
+    snippet_view_ = nullptr;
+    trim_memory();  // the dialog is big; give the memory back
+}
+
+// --- bindings ------------------------------------------------------------------
+
+void SettingsDialog::bind_check(const char* id, std::function<bool()> get, std::function<void(bool)> set)
+{
+    GtkWidget* widget = w(id);
+    if (!widget || !GTK_IS_TOGGLE_BUTTON(widget))
+        return;
+    auto b = std::make_unique<Binding>();
+    b->dialog = this;
+    b->widget = widget;
+    b->load = [widget, get] { gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(widget), get()); };
+    b->store = [this, widget, set] {
+        set(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(widget)));
+        changed();
+    };
+    b->load();
+    g_signal_connect(widget, "toggled", G_CALLBACK(on_check_toggled), b.get());
+    bindings_.push_back(std::move(b));
+}
+
+void SettingsDialog::bind_spin(const char* id, std::function<double()> get, std::function<void(double)> set)
+{
+    GtkWidget* widget = w(id);
+    if (!widget)
+        return;
+    auto b = std::make_unique<Binding>();
+    b->dialog = this;
+    b->widget = widget;
+    if (GTK_IS_SPIN_BUTTON(widget)) {
+        b->load = [widget, get] { gtk_spin_button_set_value(GTK_SPIN_BUTTON(widget), get()); };
+        b->store = [this, widget, set] {
+            set(gtk_spin_button_get_value(GTK_SPIN_BUTTON(widget)));
+            changed();
+        };
+    }
+    else if (GTK_IS_RANGE(widget)) {
+        b->load = [widget, get] { gtk_range_set_value(GTK_RANGE(widget), get()); };
+        b->store = [this, widget, set] {
+            set(gtk_range_get_value(GTK_RANGE(widget)));
+            changed();
+        };
+    }
+    else {
+        return;
+    }
+    b->load();
+    g_signal_connect(widget, "value-changed", G_CALLBACK(on_value_changed), b.get());
+    bindings_.push_back(std::move(b));
+}
+
+void SettingsDialog::bind_combo(const char* id, std::function<std::string()> get,
+                                std::function<void(const std::string&)> set)
+{
+    GtkWidget* widget = w(id);
+    if (!widget || !GTK_IS_COMBO_BOX(widget))
+        return;
+    auto b = std::make_unique<Binding>();
+    b->dialog = this;
+    b->widget = widget;
+    b->load = [widget, get] { gtk_combo_box_set_active_id(GTK_COMBO_BOX(widget), get().c_str()); };
+    b->store = [this, widget, set] {
+        if (const gchar* active = gtk_combo_box_get_active_id(GTK_COMBO_BOX(widget))) {
+            set(active);
+            changed();
+        }
+    };
+    b->load();
+    g_signal_connect(widget, "changed", G_CALLBACK(on_value_changed), b.get());
+    bindings_.push_back(std::move(b));
+}
+
+void SettingsDialog::unsupported(const char* id)
+{
+    if (GtkWidget* widget = w(id)) {
+        gtk_widget_set_sensitive(widget, FALSE);
+        gtk_widget_set_tooltip_text(widget, NOT_AVAILABLE);
+    }
+}
+
+void SettingsDialog::update_dependent_widgets()
+{
+    const Settings& s = app_.settings();
+    const auto sensitive = [this](const char* id, bool on) {
+        if (GtkWidget* widget = w(id))
+            gtk_widget_set_sensitive(widget, on);
+    };
+    sensitive("docking_settings_button", s.docking_enabled);
+    sensitive("background_transparency_spinbutton", !s.transparent_background);
+    sensitive("inactive_transparency_spinbutton", s.enable_inactive_transparency);
+    sensitive("inactive_transparency_delay_spinbutton", s.enable_inactive_transparency);
+    if (GtkWidget* label = w("touch_feedback_size_label"); label && GTK_IS_LABEL(label))
+        gtk_label_set_text(GTK_LABEL(label), s.touch_feedback_size ? std::to_string(s.touch_feedback_size).c_str()
+                                                                   : tr("auto"));
+    // both auto-show toggles mirror the same setting
+    for (auto& b : bindings_)
+        if (b->widget == w("auto_show_toggle1") || b->widget == w("auto_show_toggle2")) {
+            g_signal_handlers_block_matched(b->widget, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, b.get());
+            b->load();
+            g_signal_handlers_unblock_matched(b->widget, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, b.get());
+        }
+}
+
+void SettingsDialog::changed()
+{
+    if (loading_)
+        return;
+    update_dependent_widgets();
+    apply_timer_.start_once(APPLY_DELAY, [this] { app_.apply_settings(); });
+}
+
+// --- pages -----------------------------------------------------------------------
+
+void SettingsDialog::init_pages()
+{
+    GtkWidget* notebook = w("settings_notebook");
+    GtkWidget* pages = w("pages_view");
+    if (!notebook || !pages)
+        return;
+    const int n = gtk_notebook_get_n_pages(GTK_NOTEBOOK(notebook));
+    const int page = std::clamp(app_.settings().current_settings_page, 0, std::max(0, n - 1));
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), page);
+    GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(pages));
+    GtkTreePath* path = gtk_tree_path_new_from_indices(page, -1);
+    gtk_tree_selection_select_path(sel, path);
+    gtk_tree_path_free(path);
+    g_signal_connect(sel, "changed", G_CALLBACK(+[](GtkTreeSelection* sel, gpointer self) {
+                         auto* d = static_cast<SettingsDialog*>(self);
+                         GtkTreeModel* model;
+                         GtkTreeIter it;
+                         if (!gtk_tree_selection_get_selected(sel, &model, &it))
+                             return;
+                         GtkTreePath* path = gtk_tree_model_get_path(model, &it);
+                         const int page = gtk_tree_path_get_indices(path)[0];
+                         gtk_tree_path_free(path);
+                         gtk_notebook_set_current_page(GTK_NOTEBOOK(d->w("settings_notebook")), page);
+                         d->app_.settings().current_settings_page = page;
+                         d->app_.save_config_delayed();
+                     }),
+                     this);
+}
+
+void SettingsDialog::init_layout_page()
+{
+    GtkWidget* view = w("layout_view");
+    GObject* store = gtk_builder_get_object(builder_, "_layout_view_model");
+    if (!view || !store || !GTK_IS_TREE_STORE(store))
+        return;
+    layout_store_ = GTK_TREE_STORE(store);
+
+    // sections like Onboard: core layouts, contributions, user layouts
+    const fs::path user_dir = app_.config().user_dir() / "layouts";
+    std::vector<LayoutInfo> system, contributed, user;
+    for (const LayoutInfo& li : app_.config().list_layouts()) {
+        std::error_code ec;
+        const bool is_user = fs::equivalent(li.filename.parent_path(), user_dir, ec);
+        (is_user ? user : li.section == "contributions" ? contributed : system).push_back(li);
+    }
+    const std::vector<std::string> order{"Small", "Compact", "Full Keyboard", "Full-Keyboard", "Phone", "Grid"};
+    const auto rank = [&](const LayoutInfo& li) {
+        const std::string name = li.id.empty() ? li.filename.stem().string() : li.id;
+        const auto it = std::find(order.begin(), order.end(), name);
+        return std::make_pair(static_cast<int>(it - order.begin()), name);
+    };
+    std::sort(system.begin(), system.end(), [&](const auto& a, const auto& b) { return rank(a) < rank(b); });
+
+    const std::string current = app_.settings().layout;
+    GtkTreeIter selected{};
+    bool have_selected = false;
+    const auto add_section = [&](const std::vector<LayoutInfo>& lis, const char* title) {
+        if (lis.empty())
+            return;
+        GtkTreeIter parent;
+        gtk_tree_store_append(layout_store_, &parent, nullptr);
+        const std::string markup = "<b>" + escape_markup(tr(title)) + "</b>";
+        gtk_tree_store_set(layout_store_, &parent, COL_NAME, markup.c_str(), COL_SENSITIVE, FALSE, -1);
+        for (const LayoutInfo& li : lis) {
+            GtkTreeIter child;
+            gtk_tree_store_append(layout_store_, &child, &parent);
+            const std::string name = escape_markup(li.id.empty() ? li.filename.stem().string() : li.id);
+            const std::string summary = escape_markup(li.summary);
+            const std::string fn = li.filename.string();
+            gtk_tree_store_set(layout_store_, &child, COL_NAME, name.c_str(), COL_SUMMARY, summary.c_str(),
+                               COL_FILENAME, fn.c_str(), COL_HAS_ABOUT, FALSE, COL_SENSITIVE, TRUE, -1);
+            if (li.filename.stem().string() == current || fn == current || li.id == current) {
+                selected = child;
+                have_selected = true;
+            }
+        }
+    };
+    add_section(system, "Core layouts");
+    add_section(contributed, "Contributions");
+    add_section(user, "My layouts");
+    gtk_tree_view_expand_all(GTK_TREE_VIEW(view));
+
+    GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(view));
+    if (have_selected) {
+        gtk_tree_selection_select_iter(sel, &selected);
+        GtkTreePath* path = gtk_tree_model_get_path(GTK_TREE_MODEL(layout_store_), &selected);
+        gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(view), path, nullptr, FALSE, 0, 0);
+        gtk_tree_path_free(path);
+    }
+    g_signal_connect(sel, "changed", G_CALLBACK(+[](GtkTreeSelection* sel, gpointer self) {
+                         auto* d = static_cast<SettingsDialog*>(self);
+                         GtkTreeModel* model;
+                         GtkTreeIter it;
+                         if (d->loading_ || !gtk_tree_selection_get_selected(sel, &model, &it))
+                             return;
+                         gchar* fn = nullptr;
+                         gtk_tree_model_get(model, &it, COL_FILENAME, &fn, -1);
+                         if (fn && *fn) {
+                             d->app_.settings().layout = fs::path(fn).stem().string();
+                             d->changed();
+                         }
+                         g_free(fn);
+                     }),
+                     this);
+
+    if (GtkWidget* b = w("layout_folder_button"))
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer self) {
+                             auto* d = static_cast<SettingsDialog*>(self);
+                             const fs::path dir = d->app_.config().user_dir() / "layouts";
+                             std::error_code ec;
+                             fs::create_directories(dir, ec);
+                             gchar* uri = g_filename_to_uri(dir.c_str(), nullptr, nullptr);
+                             if (uri)
+                                 gtk_show_uri_on_window(GTK_WINDOW(d->window_), uri, GDK_CURRENT_TIME, nullptr);
+                             g_free(uri);
+                         }),
+                         this);
+}
+
+void SettingsDialog::init_theme_page()
+{
+    GtkWidget* view = w("theme_view");
+    if (!view)
+        return;
+    theme_store_ = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
+    gtk_tree_view_set_model(GTK_TREE_VIEW(view), GTK_TREE_MODEL(theme_store_));
+    g_object_unref(theme_store_);  // owned by the view
+    GtkCellRenderer* renderer = gtk_cell_renderer_text_new();
+    gtk_tree_view_append_column(GTK_TREE_VIEW(view),
+                                gtk_tree_view_column_new_with_attributes(nullptr, renderer, "markup", 0, nullptr));
+
+    auto themes = app_.config().list_themes();
+    std::sort(themes.begin(), themes.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(view));
+    for (const auto& [base, name] : themes) {
+        GtkTreeIter it;
+        gtk_list_store_append(theme_store_, &it);
+        gtk_list_store_set(theme_store_, &it, 0, escape_markup(name).c_str(), 1, base.c_str(), -1);
+        if (base == app_.settings().theme || name == app_.settings().theme) {
+            gtk_tree_selection_select_iter(sel, &it);
+            GtkTreePath* path = gtk_tree_model_get_path(GTK_TREE_MODEL(theme_store_), &it);
+            gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(view), path, nullptr, FALSE, 0, 0);
+            gtk_tree_path_free(path);
+        }
+    }
+    g_signal_connect(sel, "changed", G_CALLBACK(+[](GtkTreeSelection* sel, gpointer self) {
+                         auto* d = static_cast<SettingsDialog*>(self);
+                         GtkTreeModel* model;
+                         GtkTreeIter it;
+                         if (d->loading_ || !gtk_tree_selection_get_selected(sel, &model, &it))
+                             return;
+                         gchar* base = nullptr;
+                         gtk_tree_model_get(model, &it, 1, &base, -1);
+                         if (base) {
+                             d->app_.settings().theme = base;
+                             d->changed();
+                         }
+                         g_free(base);
+                     }),
+                     this);
+}
+
+void SettingsDialog::init_snippet_page()
+{
+    GtkWidget* scrolled = w("snippet_scrolled_window");
+    if (!scrolled)
+        return;
+    // port of SnippetView: button number, button label, snippet text
+    snippet_store_ = gtk_list_store_new(3, G_TYPE_INT, G_TYPE_STRING, G_TYPE_STRING);
+    gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(snippet_store_), SNIP_NUMBER, GTK_SORT_ASCENDING);
+    for (const auto& [n, sn] : app_.settings().snippets) {
+        GtkTreeIter it;
+        gtk_list_store_append(snippet_store_, &it);
+        gtk_list_store_set(snippet_store_, &it, SNIP_NUMBER, n, SNIP_LABEL, sn.label.c_str(), SNIP_TEXT,
+                           sn.text.c_str(), -1);
+    }
+    snippet_view_ = gtk_tree_view_new_with_model(GTK_TREE_MODEL(snippet_store_));
+    g_object_unref(snippet_store_);
+    gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(snippet_view_), TRUE);
+
+    const auto sync = [](SettingsDialog* d) {
+        std::map<int, Snippet> snippets;
+        GtkTreeIter it;
+        bool valid = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(d->snippet_store_), &it);
+        while (valid) {
+            int n = 0;
+            gchar* label = nullptr;
+            gchar* text = nullptr;
+            gtk_tree_model_get(GTK_TREE_MODEL(d->snippet_store_), &it, SNIP_NUMBER, &n, SNIP_LABEL, &label, SNIP_TEXT,
+                               &text, -1);
+            snippets[n] = Snippet{label ? label : "", text ? text : ""};
+            g_free(label);
+            g_free(text);
+            valid = gtk_tree_model_iter_next(GTK_TREE_MODEL(d->snippet_store_), &it);
+        }
+        d->app_.settings().snippets = std::move(snippets);
+        d->changed();
+    };
+    static decltype(sync) s_sync = sync;  // captureless lambdas below call it
+
+    GtkAdjustment* adj = gtk_adjustment_new(0, 0, 999, 1, 10, 0);
+    GtkCellRenderer* number = gtk_cell_renderer_spin_new();
+    g_object_set(number, "editable", TRUE, "adjustment", adj, nullptr);
+    g_signal_connect(number, "edited", G_CALLBACK(+[](GtkCellRendererText*, gchar* path, gchar* text, gpointer self) {
+                         auto* d = static_cast<SettingsDialog*>(self);
+                         GtkTreeIter it;
+                         if (gtk_tree_model_get_iter_from_string(GTK_TREE_MODEL(d->snippet_store_), &it, path)) {
+                             gtk_list_store_set(d->snippet_store_, &it, SNIP_NUMBER, std::atoi(text), -1);
+                             s_sync(d);
+                         }
+                     }),
+                     this);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(snippet_view_),
+                                gtk_tree_view_column_new_with_attributes(tr("Button Number"), number, "text",
+                                                                         SNIP_NUMBER, nullptr));
+    const auto add_text_column = [&](const char* title, int col) {
+        GtkCellRenderer* r = gtk_cell_renderer_text_new();
+        g_object_set(r, "editable", TRUE, nullptr);
+        g_object_set_data(G_OBJECT(r), "column", GINT_TO_POINTER(col));
+        g_signal_connect(r, "edited", G_CALLBACK(+[](GtkCellRendererText* r, gchar* path, gchar* text, gpointer self) {
+                             auto* d = static_cast<SettingsDialog*>(self);
+                             const int col = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(r), "column"));
+                             GtkTreeIter it;
+                             if (gtk_tree_model_get_iter_from_string(GTK_TREE_MODEL(d->snippet_store_), &it, path)) {
+                                 gtk_list_store_set(d->snippet_store_, &it, col, text, -1);
+                                 s_sync(d);
+                             }
+                         }),
+                         this);
+        GtkTreeViewColumn* c = gtk_tree_view_column_new_with_attributes(title, r, "text", col, nullptr);
+        gtk_tree_view_column_set_expand(c, TRUE);
+        gtk_tree_view_append_column(GTK_TREE_VIEW(snippet_view_), c);
+    };
+    add_text_column(tr("Button Label"), SNIP_LABEL);
+    add_text_column(tr("Snippet Text"), SNIP_TEXT);
+    gtk_container_add(GTK_CONTAINER(scrolled), snippet_view_);
+
+    if (GtkWidget* b = w("snippet_add_button"))
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer self) {
+                             auto* d = static_cast<SettingsDialog*>(self);
+                             int n = 0;  // first free button number
+                             while (d->app_.settings().snippets.contains(n))
+                                 ++n;
+                             GtkTreeIter it;
+                             gtk_list_store_append(d->snippet_store_, &it);
+                             gtk_list_store_set(d->snippet_store_, &it, SNIP_NUMBER, n, SNIP_LABEL, "", SNIP_TEXT, "",
+                                                -1);
+                             s_sync(d);
+                         }),
+                         this);
+    if (GtkWidget* b = w("snippet_remove_button"))
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer self) {
+                             auto* d = static_cast<SettingsDialog*>(self);
+                             GtkTreeSelection* sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(d->snippet_view_));
+                             GtkTreeModel* model;
+                             GtkTreeIter it;
+                             if (gtk_tree_selection_get_selected(sel, &model, &it)) {
+                                 gtk_list_store_remove(d->snippet_store_, &it);
+                                 s_sync(d);
+                             }
+                         }),
+                         this);
+}
+
+void SettingsDialog::show_docking_dialog()
+{
+    const fs::path ui = app_.config().data_dir() / "ui" / "settings_docking_dialog.ui";
+    GtkBuilder* builder = gtk_builder_new();
+    gtk_builder_set_translation_domain(builder, "onboard");
+    if (!gtk_builder_add_from_file(builder, ui.c_str(), nullptr)) {
+        OB_WARN(LOG, "loading ", ui.string(), " failed");
+        g_object_unref(builder);
+        return;
+    }
+    GtkWidget* dialog = GTK_WIDGET(gtk_builder_get_object(builder, "dialog"));
+    gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(window_));
+    gtk_window_set_keep_above(GTK_WINDOW(dialog), TRUE);
+    Settings& s = app_.settings();
+    const auto toggle = [&](const char* id, bool value) -> GtkToggleButton* {
+        GObject* o = gtk_builder_get_object(builder, id);
+        if (!o || !GTK_IS_TOGGLE_BUTTON(o))
+            return nullptr;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(o), value);
+        return GTK_TOGGLE_BUTTON(o);
+    };
+    GtkToggleButton* shrink = toggle("docking_shrink_workarea_toggle", s.docking_shrink_workarea);
+    GtkToggleButton* landscape = toggle("landscape_dock_expand_toggle", s.dock_expand);
+    GtkToggleButton* portrait = toggle("portrait_dock_expand_toggle", s.dock_expand);
+    GObject* edge = gtk_builder_get_object(builder, "docking_edge_combobox");
+    if (edge && GTK_IS_COMBO_BOX(edge))
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(edge), s.docking_edge == DockingEdge::Top ? "0" : "3");
+    if (GObject* monitor = gtk_builder_get_object(builder, "docking_monitor_combobox"); monitor && GTK_IS_WIDGET(monitor)) {
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(monitor), "100");  // the active monitor, as Onboard's default
+        gtk_widget_set_sensitive(GTK_WIDGET(monitor), FALSE);
+        gtk_widget_set_tooltip_text(GTK_WIDGET(monitor), NOT_AVAILABLE);
+    }
+
+    gtk_dialog_run(GTK_DIALOG(dialog));  // modal, like Onboard's
+
+    if (shrink)
+        s.docking_shrink_workarea = gtk_toggle_button_get_active(shrink);
+    if (landscape && portrait)  // one setting for both orientations
+        s.dock_expand = gtk_toggle_button_get_active(landscape) != s.dock_expand
+                            ? gtk_toggle_button_get_active(landscape)
+                            : gtk_toggle_button_get_active(portrait);
+    if (edge && GTK_IS_COMBO_BOX(edge))
+        if (const gchar* id = gtk_combo_box_get_active_id(GTK_COMBO_BOX(edge)))
+            s.docking_edge = std::string_view(id) == "0" ? DockingEdge::Top : DockingEdge::Bottom;
+    gtk_widget_destroy(dialog);
+    g_object_unref(builder);
+    changed();
+}
+
+// --- closing ---------------------------------------------------------------------
+
+void SettingsDialog::on_response(GtkDialog*, int, gpointer data)
 {
     auto* self = static_cast<SettingsDialog*>(data);
-    if (self->apply_source_) {
-        g_source_remove(self->apply_source_);
-        self->apply_source_ = 0;
-        self->apply();
+    if (self->window_)
+        gtk_widget_hide(self->window_);
+    if (self->apply_timer_.is_running()) {
+        self->apply_timer_.stop();
+        self->app_.apply_settings();
     }
-    gtk_widget_hide(GTK_WIDGET(dialog));
+    // Free the dialog once we're out of its signal handlers.
+    self->teardown_timer_.start_once(0.0, [self] { self->teardown(); });
+}
+
+gboolean SettingsDialog::on_delete(GtkWidget*, GdkEvent*, gpointer data)
+{
+    on_response(nullptr, GTK_RESPONSE_DELETE_EVENT, data);
+    return TRUE;
 }
 
 }  // namespace onboard

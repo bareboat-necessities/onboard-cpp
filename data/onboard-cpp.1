@@ -1,0 +1,133 @@
+.TH ONBOARD-CPP 1 "November 2026" "onboard-cpp 0.1.0" "User Commands"
+.SH NAME
+onboard-cpp \- on-screen keyboard (C++ port of Onboard)
+.SH SYNOPSIS
+.B onboard-cpp
+[\fIOPTION\fR]...
+.SH DESCRIPTION
+.B onboard-cpp
+is an on-screen keyboard for touch screens and pointer-only setups. It is a
+C++/GTK\ 3 port of the Python Onboard keyboard and reads Onboard's layout
+(\fI.onboard\fR/SVG) and theme (\fI.theme\fR, \fI.colors\fR) files.
+.PP
+Keys are sent with the XTest extension on X11 and through a virtual
+\fI/dev/uinput\fR keyboard on Wayland. On Wayland compositors that support
+the layer-shell protocol (labwc, wayfire, sway) the keyboard runs as a native
+Wayland surface that never takes the keyboard focus; elsewhere it restarts
+itself on XWayland.
+.PP
+Starting
+.B onboard-cpp
+while it is already running shows the keyboard of the running instance.
+.SH OPTIONS
+.TP
+.BR \-l ", " \-\-layout =\fILAYOUT\fR
+Layout name (for example \fBCompact\fR, \fBSmall\fR, \fBPhone\fR,
+\fBFull\-Keyboard\fR) or path to a \fI.onboard\fR file.
+.TP
+.BR \-t ", " \-\-theme =\fITHEME\fR
+Theme name (for example \fBNightshade\fR, \fBClassic\ Onboard\fR,
+\fBDroid\fR, \fBModelM\fR) or path to a \fI.theme\fR file.
+.TP
+.BR \-s ", " \-\-size =\fIWIDTH\fBx\fIHEIGHT\fR
+Window size in pixels.
+.TP
+.BR \-x ", " \-\-position\-x =\fIX\fR
+.TQ
+.BR \-y ", " \-\-position\-y =\fIY\fR
+Window position in pixels.
+.TP
+.B \-\-dock
+Dock the keyboard to the bottom (or top) screen edge and reserve that space.
+.TP
+.B \-\-no\-dock
+Use a floating window.
+.TP
+.B \-\-hidden
+Start with the keyboard hidden. The floating icon (if enabled) or the
+D-Bus interface brings it back.
+.TP
+.B \-\-show
+Show the keyboard of a running instance; do nothing if none runs.
+.TP
+.B \-\-toggle
+Toggle the keyboard of a running instance; do nothing if none runs.
+.TP
+.BR \-\-key\-synth =\fBauto\fR|\fBxtest\fR|\fBuinput\fR|\fBnone\fR
+Key synthesis backend. \fBauto\fR (default) uses uinput in Wayland sessions
+and XTest on X11.
+.TP
+.B \-\-x11
+Use the X11 (XWayland) backend even in a Wayland session.
+.TP
+.BR \-\-startup\-delay =\fISECONDS\fR
+Wait before connecting to the display; used by the autostart entry.
+.TP
+.B \-\-list\-layouts
+List the available layouts and exit.
+.TP
+.B \-\-list\-themes
+List the available themes and exit.
+.TP
+.BR \-d ", " \-\-debug =\fBerror\fR|\fBwarning\fR|\fBinfo\fR|\fBdebug\fR
+Log level for messages on standard error.
+.TP
+.BR \-v ", " \-\-version
+Print the version and exit.
+.SH USAGE
+The keys on the right of the default layout hide the keyboard, move it (drag
+the arrows key), switch to the number/function layer and open the
+preferences. Modifier keys latch on the first tap and lock on the second.
+Long-pressing a letter shows accented variants; slide or tap to pick one.
+Dragging the window frame resizes the keyboard.
+.SH D-BUS
+.B onboard-cpp
+owns the session bus name \fBorg.onboard.Onboard\fR and implements the
+interface \fBorg.onboard.Onboard.Keyboard\fR at
+\fB/org/onboard/Onboard/Keyboard\fR, compatible with Onboard:
+.PP
+.RS
+.nf
+gdbus call \-\-session \-\-dest org.onboard.Onboard \e
+    \-\-object\-path /org/onboard/Onboard/Keyboard \e
+    \-\-method org.onboard.Onboard.Keyboard.ToggleVisible
+.fi
+.RE
+.PP
+Methods: \fBShow\fR, \fBHide\fR, \fBToggleVisible\fR. Properties:
+\fBVisible\fR (read-only), \fBAutoShowPaused\fR (read-write).
+.SH FILES
+.TP
+.I /etc/onboard\-cpp/onboard\-cpp.conf
+System-wide defaults (GKeyFile format).
+.TP
+.I ~/.config/onboard\-cpp/onboard\-cpp.conf
+User settings, written by the preferences dialog and when the window is
+moved or resized.
+.TP
+.I ~/.local/share/onboard\-cpp/layouts/
+.TQ
+.I ~/.local/share/onboard\-cpp/themes/
+User layouts and themes; they take precedence over the bundled ones in
+\fI/usr/share/onboard\-cpp/\fR.
+.TP
+.I ~/.config/autostart/onboard\-cpp.desktop
+Created by the "Start automatically at login" preference.
+.TP
+.I /usr/lib/udev/rules.d/72\-onboard\-cpp\-uinput.rules
+Grants the logged-in user access to \fI/dev/uinput\fR for Wayland sessions.
+.SH ENVIRONMENT
+.TP
+.B ONBOARD_CPP_DATA_DIR
+Use layouts and themes from this directory instead of the installed ones.
+.TP
+.BR XKB_DEFAULT_LAYOUT ", " XKB_DEFAULT_VARIANT
+Keyboard layout used for key labels in Wayland sessions (also read from
+\fI~/.config/labwc/environment\fR and \fI/etc/default/keyboard\fR).
+.SH SEE ALSO
+.BR onboard (1),
+.BR onboard\-cpp\-render (1)
+.SH AUTHORS
+onboard-cpp contributors. Based on Onboard by Chris Jones, Francesco Fumanti,
+Gerd Kohlberger, marmuta and others; layouts, themes and icons come from
+Onboard. Licensed under the GNU General Public License, version 3 or later.

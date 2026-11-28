@@ -591,6 +591,11 @@ void Keyboard::key_up(Key* key, KeyboardView* view, const KeyEvent& ev, bool act
                 invalidate_context_ui();
         }
         else if (key->activated) {
+            // No action: the press was cancelled (long press, touch cancel,
+            // dragged away). Keys already sent on press, like BackSpace,
+            // still need their release, or they keep auto-repeating.
+            if (key->synth_pressed)
+                send_key_release(*key, view, ev);
             // long press: switch to layer 0 after long pressing snippets
             if (key->type == KeyType::Macro)
                 maybe_switch_to_first_layer(*key);
@@ -601,11 +606,10 @@ void Keyboard::key_up(Key* key, KeyboardView* view, const KeyEvent& ev, bool act
         if (extend_pressed_state && ev.is_touch) {
             // Keep the key pressed a little longer for clear touch feedback.
             auto timer = std::make_unique<Timer>();
-            // Finished timers stay in the map (at most one per key) until
-            // the key is pressed again or the keyboard resets.
             timer->start_once(UNPRESS_DELAY, [this, key] {
                 key->pressed = false;
                 on_key_unpressed(*key);
+                unpress_timers_.erase(key);  // destroys this timer; safe from its callback
             });
             unpress_timers_[key] = std::move(timer);
         }
@@ -789,6 +793,10 @@ void Keyboard::send_key_press(Key& key, KeyboardView* view, const KeyEvent& ev)
         key.activated = false;
         return;
     }
+    // Multi-character strings are typed on release; everything else of
+    // these types is pressed now and needs a matching release.
+    if (key.is_keystroke())
+        key.synth_pressed = *key.type != KeyType::Char || utf8_length(std::get<std::string>(key.code)) == 1;
     switch (*key.type) {
     case KeyType::Keycode:
         press_keycode(static_cast<int>(std::get<long long>(key.code)));
@@ -823,6 +831,7 @@ void Keyboard::send_key_release(Key& key, KeyboardView* view, const KeyEvent& ev
 {
     if (!key.type)
         return;
+    key.synth_pressed = false;
     switch (*key.type) {
     case KeyType::Char: {
         const auto& s = std::get<std::string>(key.code);
@@ -1252,6 +1261,23 @@ void Keyboard::release_locked_sticky_keys(bool release_all)
         }
     }
     redraw_labels(false);
+}
+
+void Keyboard::forget_keys(const std::vector<Key*>& keys)
+{
+    for (Key* key : keys) {
+        if (key->synth_pressed)
+            send_key_release(*key, nullptr, KeyEvent{});
+        unpress_timers_.erase(key);
+        remove(pressed_keys_, key);
+        remove(latched_sticky_keys_, key);
+        remove(locked_sticky_keys_, key);
+        if (pressed_key_ == key)
+            pressed_key_ = nullptr;
+        if (last_alt_key_ == key)
+            last_alt_key_ = nullptr;
+        controllers_.erase(key);
+    }
 }
 
 void Keyboard::release_pressed_keys()

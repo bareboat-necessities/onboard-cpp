@@ -48,6 +48,8 @@ public:
     virtual uint32_t keysym_from_unicode(char32_t ch) const = 0;
     virtual void lock_mod(uint32_t mod_mask) = 0;
     virtual void unlock_mod(uint32_t mod_mask) = 0;
+    /// The system keyboard layout changed: refresh cached keymaps.
+    virtual void reload_keymap() {}
 };
 
 /// Input event details passed along with key presses.
@@ -168,6 +170,9 @@ public:
     ButtonController* button_controller(const Key* key) const;
     Key* find_key(std::string_view id) const;
     bool has_input_sequences() const;
+    /// Drop all references to keys that are about to be destroyed (popup
+    /// keys), releasing keystrokes still held for them.
+    void forget_keys(const std::vector<Key*>& keys);
 
 private:
     template <class F>

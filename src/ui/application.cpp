@@ -181,6 +181,8 @@ void Application::reload_layout()
         return;
     }
     OB_INFO(LOG, "keyboard layout changed, reloading layout");
+    if (virtkey_)
+        virtkey_->reload_keymap();  // explicit characters must resolve against the new map
     load_layout();
     sync_modifiers();
 }

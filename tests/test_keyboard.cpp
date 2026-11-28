@@ -245,3 +245,15 @@ TEST(long_press_offers_alternatives)
     CHECK_EQ(f.events(), std::string(""));  // no 'e' typed
     f.keyboard.deregister_view(&view);
 }
+
+TEST(cancelled_single_stroke_key_is_released)
+{
+    // e.g. a touch cancel on BackSpace: the press went out on key down and
+    // must be released even though the key action is cancelled
+    Fixture f;
+    Key* bksp = f.key("BKSP");
+    CHECK(bksp != nullptr);
+    f.keyboard.key_down(bksp, nullptr, {});
+    f.keyboard.key_up(bksp, nullptr, {}, false);
+    CHECK_EQ(f.events(), std::string("+22 -22"));
+}

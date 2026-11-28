@@ -533,6 +533,12 @@ void KeyboardWindow::forget_keys(const std::vector<Key*>& keys)
     const auto gone = [&](const Key* k) { return k && std::find(keys.begin(), keys.end(), k) != keys.end(); };
     if (gone(hover_key_))
         hover_key_ = nullptr;
+    if (gone(dwell_key_)) {
+        dwell_key_ = nullptr;
+        dwell_timer_.stop();
+    }
+    if (gone(last_dwelled_key_))
+        last_dwelled_key_ = nullptr;
     if (gone(last_click_key_))
         last_click_key_ = nullptr;
     for (auto& [id, seq] : sequences_) {
@@ -579,6 +585,8 @@ void KeyboardWindow::on_layout_loaded()
     close_key_popup();
     renderer_.invalidate_shadow_quality();
     hover_key_ = nullptr;
+    stop_dwell();
+    last_dwelled_key_ = nullptr;
     last_click_key_ = nullptr;
     sequences_.clear();
     update_layout_rect();
@@ -676,6 +684,8 @@ gboolean KeyboardWindow::on_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
     }
     if (self->touch_handles_active_)
         self->draw_touch_handles(cr);
+    if (self->dwell_key_)
+        self->draw_dwell_progress(cr);
     if (self->dump_keys_pending_ && std::getenv("ONBOARD_CPP_DUMP_KEYS")) {
         // test hook: print the screen position of every visible key, again
         // after each change of the visible layout (latest lines win)
@@ -833,6 +843,7 @@ gboolean KeyboardWindow::on_leave(GtkWidget*, GdkEventCrossing*, gpointer data)
     if (self->drag_handle_ == Handle::Nothing)
         self->set_cursor_for(Handle::Nothing);
     self->update_hover(nullptr);
+    self->update_dwell(nullptr);
     return FALSE;
 }
 
@@ -981,6 +992,7 @@ void KeyboardWindow::sequence_update(GdkEventSequence* id, Point p, Point root, 
             if (drag_handle_ == Handle::Nothing) {
                 Key* key = key_at(p);
                 update_hover(key);
+                update_dwell(key);
                 set_cursor_for(key ? Handle::Nothing : hit_test_frame(p));
             }
         }
@@ -1088,6 +1100,73 @@ void KeyboardWindow::sequence_end(GdkEventSequence* id, Point p, Point root, gui
 
     if (drag_handle_ != Handle::Nothing && sequences_.empty())
         end_drag();
+}
+
+void KeyboardWindow::update_dwell(Key* key)
+{
+    if (dwell_key_ && dwell_key_ != key)
+        stop_dwell();
+    if (last_dwelled_key_ && last_dwelled_key_ != key)
+        last_dwelled_key_ = nullptr;  // left the key: it may dwell again
+    if (!key || dwell_key_ || key == last_dwelled_key_ || !key->sensitive || keyboard_.scanner())
+        return;
+    const Settings& s = app_.settings();
+    const ButtonController* bc = keyboard_.button_controller(key);
+    double delay = 0.0;
+    if (s.hover_click_enabled && !keyboard_.hover_click_global)
+        delay = s.hover_click_delay;  // Wayland: hover click on the keyboard itself
+    else if (bc && bc->can_dwell() && !(s.hover_click_enabled && keyboard_.hover_click_global))
+        delay = DWELL_ACTIVATION_DELAY;  // e.g. turn hover click on
+    if (delay <= 0.0)
+        return;
+    dwell_key_ = key;
+    dwell_start_ = static_cast<double>(g_get_monotonic_time()) / 1e6;
+    dwell_delay_ = std::max(0.2, delay);
+    dwell_timer_.start(0.05, [this] {
+        Key* k = dwell_key_;
+        if (!k)
+            return false;
+        redraw({k}, false);
+        const double t = static_cast<double>(g_get_monotonic_time()) / 1e6;
+        if (t - dwell_start_ < dwell_delay_)
+            return true;
+        stop_dwell();
+        last_dwelled_key_ = k;
+        const KeyEvent ev{0, EventType::Dwell, false};
+        keyboard_.key_down(k, this, ev);
+        keyboard_.key_up(k, this, ev);
+        return false;
+    });
+}
+
+void KeyboardWindow::stop_dwell()
+{
+    if (!dwell_key_)
+        return;
+    Key* k = dwell_key_;
+    dwell_key_ = nullptr;
+    dwell_timer_.stop();
+    redraw({k}, false);
+}
+
+void KeyboardWindow::draw_dwell_progress(cairo_t* cr)
+{
+    using std::numbers::pi;
+    const Rect r = dwell_key_->canvas_rect();
+    const double t = static_cast<double>(g_get_monotonic_time()) / 1e6;
+    const double k = std::clamp((t - dwell_start_) / dwell_delay_, 0.0, 1.0);
+    const double xc = r.x + r.w / 2, yc = r.y + r.h / 2;
+    const double radius = std::min(r.w, r.h) / 2.0 * 0.8;
+    Rgba c = dwell_key_->get_color("dwell-progress");
+    if (c.a <= 0.0)
+        c = Rgba{1.0, 0.0, 0.0, 0.75};
+    cairo_save(cr);
+    cairo_move_to(cr, xc, yc);
+    cairo_arc(cr, xc, yc, radius, -pi / 2, -pi / 2 + k * 2 * pi);
+    cairo_close_path(cr);
+    cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a);
+    cairo_fill(cr);
+    cairo_restore(cr);
 }
 
 void KeyboardWindow::update_hover(Key* key)

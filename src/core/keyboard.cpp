@@ -206,6 +206,7 @@ public:
         if (keyboard_.on_settings_changed)
             keyboard_.on_settings_changed();
     }
+    bool can_dwell() const override { return !keyboard_.settings().hover_click_enabled; }
     void update() override
     {
         const bool allowed = keyboard_.click_simulator() != nullptr;
@@ -355,6 +356,28 @@ public:
 
 private:
     double menu_closed_ = 0.0;
+};
+
+/// Hover click: clicks by resting the pointer (Onboard used mousetweaks).
+class BCHoverClick final : public ButtonController {
+public:
+    using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        Settings& s = keyboard_.settings();
+        s.hover_click_enabled = !s.hover_click_enabled;
+        if (keyboard_.on_hover_click_toggled)
+            keyboard_.on_hover_click_toggled();
+        if (keyboard_.on_settings_changed)
+            keyboard_.on_settings_changed();
+        keyboard_.invalidate_context_ui();
+    }
+    void update() override
+    {
+        set_sensitive(true);
+        set_locked(keyboard_.settings().hover_click_enabled);  // locked color: better visible
+    }
+    bool can_dwell() const override { return !keyboard_.settings().hover_click_enabled; }
 };
 
 class BCInsensitive final : public ButtonController {
@@ -515,8 +538,10 @@ void Keyboard::init_button_controllers()
             bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Double);
         else if (id == "dragclick")
             bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Drag);
-        else if (key->is_click_type_key() || id == "hoverclick")
-            bc = std::make_unique<BCInsensitive>(*this, *key);  // hover click needs mousetweaks
+        else if (id == "hoverclick")
+            bc = std::make_unique<BCHoverClick>(*this, *key);
+        else if (key->is_click_type_key())
+            bc = std::make_unique<BCInsensitive>(*this, *key);
         if (bc)
             controllers_[key] = std::move(bc);
     }

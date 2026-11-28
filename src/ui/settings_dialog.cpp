@@ -58,7 +58,7 @@ constexpr const char* UNSUPPORTED[] = {
     "tablet_mode_leave_key_entry", "entry1", "entry2", "keyboard_device_detection_enabled_toggle",
     "keyboard_detection_devices_view",
     // Universal Access
-    "hover_click_frame", "hide_click_type_window_toggle",
+    "hide_click_type_window_toggle",
     "enable_click_type_window_on_exit_toggle",
 };
 
@@ -293,6 +293,11 @@ bool SettingsDialog::build()
         [&s](const std::string& id) { s.spell_check_backend = id; });
 
     // Universal Access
+    bind_spin("hover_click_delay_spinbutton", [&s] { return s.hover_click_delay; },
+              [&s](double v) { s.hover_click_delay = v; });
+    bind_spin("hover_click_motion_threshold_spinbutton",
+              [&s] { return static_cast<double>(s.hover_click_motion_threshold); },
+              [&s](double v) { s.hover_click_motion_threshold = static_cast<int>(v); });
     bind_check("scanner_enabled", [&s] { return s.scanner_enabled; }, [&s](bool v) { s.scanner_enabled = v; });
     if (GtkWidget* b = w("scanner_settings"))
         g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {

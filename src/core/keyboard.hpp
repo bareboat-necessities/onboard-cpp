@@ -79,6 +79,9 @@ public:
     /// The keyboard modifier state changed (e.g. a modifier was latched for
     /// the mapped click).
     virtual void modifiers_changed() {}
+    /// A primary click at the pointer, subject to the mapping (hover click).
+    /// False if the backend can't click wherever the pointer is.
+    virtual bool click_primary() { return false; }
 
     /// Called when a mapped click was performed or the mapping timed out.
     std::function<void()> on_done;
@@ -153,6 +156,10 @@ public:
     std::function<void()> on_settings_changed;
     /// Play the key press sound (audio feedback).
     std::function<void()> on_key_sound;
+    /// Hover click was turned on or off with its key.
+    std::function<void()> on_hover_click_toggled;
+    /// Hover click works everywhere (X11), not only on the keyboard.
+    bool hover_click_global = false;
     void set_click_simulator(ClickSimulator* cs);
     ClickSimulator* click_simulator() const { return click_sim_; }
     void register_view(KeyboardView* view);
@@ -365,6 +372,8 @@ public:
     virtual void update() {}
     /// Can't cancel an already started press without consequences?
     virtual bool is_activated_on_press() const { return false; }
+    /// Activated by resting the pointer on it (to turn hover click on).
+    virtual bool can_dwell() const { return false; }
 
     Key& key() { return key_; }
 

@@ -10,6 +10,7 @@
 #include "core/log.hpp"
 #include "core/util.hpp"
 #include "dbus_service.hpp"
+#include "hover_click.hpp"
 #include "icon_palette.hpp"
 #include "keyboard_window.hpp"
 #include "platform/click_sim.hpp"
@@ -60,6 +61,7 @@ Application::~Application()
     text_context_.reset();
     spell_checker_.reset();
     switch_device_.reset();
+    hover_click_.reset();
     click_sim_.reset();
     settings_dialog_.reset();
     auto_show_.reset();
@@ -107,6 +109,9 @@ bool Application::init()
     sync_modifiers();
 
     init_click_simulator();
+    keyboard_->hover_click_global = HoverClick::is_global_available(*this);
+    keyboard_->on_hover_click_toggled = [this] { update_hover_click(); };
+    update_hover_click();
     keyboard_->on_settings_changed = [this] { save_config_delayed(); };
     sound_ = std::make_unique<Sound>(config_.data_dir() / "sounds" / "onboard-key-feedback.oga");
     keyboard_->on_key_sound = [this] { sound_->play_key_feedback(); };
@@ -301,7 +306,17 @@ void Application::apply_settings()
 
     update_typing_assistance();
     update_scanner();
+    update_hover_click();
     save_config_delayed();
+}
+
+void Application::update_hover_click()
+{
+    const bool on = settings().hover_click_enabled && keyboard_->hover_click_global;
+    if (on && !hover_click_)
+        hover_click_ = std::make_unique<HoverClick>(*this);
+    else if (!on)
+        hover_click_.reset();
 }
 
 void Application::update_scanner()

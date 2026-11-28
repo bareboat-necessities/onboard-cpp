@@ -101,6 +101,7 @@ private:
         bool scanner_switch = false;          // a switch press for the scanner
     };
     static constexpr double PALETTE_PRESS_DELAY = 0.35;  // s, like Onboard
+    static constexpr double DWELL_ACTIVATION_DELAY = 4.0;  // s, Onboard's DwellProgress
 
     void begin_key_press(Sequence& seq, Key* key);
 
@@ -165,6 +166,15 @@ private:
     Key* last_click_key_ = nullptr;
     guint32 last_click_time_ = 0;
     Key* hover_key_ = nullptr;
+    // dwelling: resting the pointer on a key activates it
+    Key* dwell_key_ = nullptr;
+    Key* last_dwelled_key_ = nullptr;
+    double dwell_start_ = 0.0;
+    double dwell_delay_ = 0.0;
+    Timer dwell_timer_;
+    void update_dwell(Key* key);
+    void stop_dwell();
+    void draw_dwell_progress(cairo_t* cr);
     bool inactive_ = false;  // inactive transparency applies
     gint64 last_move_resize_time_ = 0;
     bool touch_handles_active_ = false;

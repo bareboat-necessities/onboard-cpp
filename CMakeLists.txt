@@ -144,6 +144,7 @@ add_executable(onboard-cpp
     src/ui/autostart.cpp
     src/ui/click_sim_overlay.cpp
     src/ui/dbus_service.cpp
+    src/ui/hover_click.cpp
     src/ui/icon_palette.cpp
     src/ui/key_popup.cpp
     src/ui/keyboard_window.cpp

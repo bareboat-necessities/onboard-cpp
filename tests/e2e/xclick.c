@@ -1,7 +1,8 @@
 /* End-to-end test helper: click (or press/drag/release) at root coordinates via XTest.
  * usage: xclick x y [hold_ms]        click
  *        xclick drag x1 y1 x2 y2     press at 1, long press, move to 2, release
- *        xclick swipe x1 y1 x2 y2    press at 1, move to 2 right away, release */
+ *        xclick swipe x1 y1 x2 y2    press at 1, move to 2 right away, release
+ *        xclick move x y             just move the pointer there */
 #include <X11/Xlib.h>
 #include <X11/extensions/XTest.h>
 #include <stdlib.h>
@@ -12,7 +13,9 @@ int main(int argc, char** argv)
 {
     Display* d = XOpenDisplay(NULL);
     if (!d || argc < 3) return 1;
-    if ((strcmp(argv[1], "drag") == 0 || strcmp(argv[1], "swipe") == 0) && argc >= 6) {
+    if (strcmp(argv[1], "move") == 0 && argc >= 4) {
+        XTestFakeMotionEvent(d, -1, atoi(argv[2]), atoi(argv[3]), 0);
+    } else if ((strcmp(argv[1], "drag") == 0 || strcmp(argv[1], "swipe") == 0) && argc >= 6) {
         XTestFakeMotionEvent(d, -1, atoi(argv[2]), atoi(argv[3]), 0);
         XTestFakeButtonEvent(d, 1, True, 0);
         XSync(d, False);

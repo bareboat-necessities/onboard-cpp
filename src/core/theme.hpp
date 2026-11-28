@@ -47,6 +47,32 @@ struct Theme {
 
     /// Load a .theme file. Returns nullopt (and logs) on errors.
     static std::optional<Theme> load(const std::filesystem::path& filename);
+    /// Write a .theme file (format 1.3, like Onboard's Theme.save_as()).
+    bool save(const std::filesystem::path& filename) const;
+
+    bool operator==(const Theme& o) const
+    {
+        return name == o.name && color_scheme_basename == o.color_scheme_basename &&
+               background_gradient == o.background_gradient && key_style == o.key_style &&
+               roundrect_radius == o.roundrect_radius && key_size == o.key_size &&
+               key_stroke_width == o.key_stroke_width && key_fill_gradient == o.key_fill_gradient &&
+               key_stroke_gradient == o.key_stroke_gradient && key_gradient_direction == o.key_gradient_direction &&
+               key_label_font == o.key_label_font && key_shadow_strength == o.key_shadow_strength &&
+               key_shadow_size == o.key_shadow_size && overrides_equal(o);
+    }
+
+private:
+    bool overrides_equal(const Theme& o) const
+    {
+        if (key_label_overrides.size() != o.key_label_overrides.size())
+            return false;
+        for (const auto& [id, lo] : key_label_overrides) {
+            const auto it = o.key_label_overrides.find(id);
+            if (it == o.key_label_overrides.end() || it->second.label != lo.label || it->second.group != lo.group)
+                return false;
+        }
+        return true;
+    }
 };
 
 }  // namespace onboard

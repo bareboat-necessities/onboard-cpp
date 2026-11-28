@@ -144,6 +144,7 @@ add_executable(onboard-cpp
     src/ui/keyboard_window.cpp
     src/ui/settings_dialog.cpp
     src/ui/sound.cpp
+    src/ui/theme_dialog.cpp
     src/ui/window_utils.cpp
 )
 target_link_libraries(onboard-cpp PRIVATE onboard-render onboard-platform PkgConfig::GTK3 ${CMAKE_DL_LIBS})

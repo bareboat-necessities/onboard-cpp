@@ -143,9 +143,10 @@ add_executable(onboard-cpp
     src/ui/key_popup.cpp
     src/ui/keyboard_window.cpp
     src/ui/settings_dialog.cpp
+    src/ui/sound.cpp
     src/ui/window_utils.cpp
 )
-target_link_libraries(onboard-cpp PRIVATE onboard-render onboard-platform PkgConfig::GTK3)
+target_link_libraries(onboard-cpp PRIVATE onboard-render onboard-platform PkgConfig::GTK3 ${CMAKE_DL_LIBS})
 target_compile_definitions(onboard-cpp PRIVATE
     ONBOARD_DATA_DIR="${ONBOARD_DATA_DIR}"
     ONBOARD_VERSION="${PROJECT_VERSION}")
@@ -174,7 +175,7 @@ endif()
 
 # --- install ---------------------------------------------------------------------
 install(TARGETS onboard-cpp onboard-cpp-render RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY data/layouts data/themes data/emojione data/ui DESTINATION ${ONBOARD_DATA_DIR})
+install(DIRECTORY data/layouts data/themes data/emojione data/ui data/sounds DESTINATION ${ONBOARD_DATA_DIR})
 install(FILES data/onboard-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 # Template for the "start at login" option; copy it to /etc/xdg/autostart
 # (as onboard-cpp.desktop) to start the keyboard for every user.

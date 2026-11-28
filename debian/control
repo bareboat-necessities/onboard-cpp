@@ -27,6 +27,7 @@ Depends: ${misc:Depends},
 Recommends: at-spi2-core,
             fonts-dejavu-core | fonts-noto-core | fonts-liberation2,
             librsvg2-common,
+            libcanberra0,
             udev,
 Suggests: onboard,
 Description: on-screen keyboard for touch screens (C++ port of Onboard)

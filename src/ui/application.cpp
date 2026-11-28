@@ -15,6 +15,7 @@
 #include "platform/click_sim.hpp"
 #include "platform/key_synth.hpp"
 #include "settings_dialog.hpp"
+#include "sound.hpp"
 
 namespace onboard {
 
@@ -93,6 +94,8 @@ bool Application::init()
 
     init_click_simulator();
     keyboard_->on_settings_changed = [this] { save_config_delayed(); };
+    sound_ = std::make_unique<Sound>(config_.data_dir() / "sounds" / "onboard-key-feedback.oga");
+    keyboard_->on_key_sound = [this] { sound_->play_key_feedback(); };
 
     icon_palette_ = std::make_unique<IconPalette>(*this);
     dbus_ = std::make_unique<DBusService>(*this);

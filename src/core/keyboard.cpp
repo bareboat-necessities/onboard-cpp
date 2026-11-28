@@ -1460,8 +1460,10 @@ void Keyboard::on_outside_click() { release_latched_sticky_keys(); }
 
 // --- feedback ---------------------------------------------------------------------------
 
-void Keyboard::on_key_pressed(Key& key, KeyboardView* view, bool /*action*/)
+void Keyboard::on_key_pressed(Key& key, KeyboardView* view, bool action)
 {
+    if (action && settings_.audio_feedback_enabled && view && on_key_sound)
+        on_key_sound();
     if (!settings_.touch_feedback_enabled || !key.can_show_label_popup() || !view)
         return;
     if (popup_key_ && popup_key_ != &key)

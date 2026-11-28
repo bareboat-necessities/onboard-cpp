@@ -54,6 +54,8 @@ struct Settings {
     KeySynthKind key_synth = KeySynthKind::Auto;
     PhysicalLayout physical_layout = PhysicalLayout::Auto;
     bool show_click_buttons = false;
+    bool audio_feedback_enabled = false;
+    bool audio_feedback_place_in_space = false;  // accepted, like Onboard it has no effect
 
     // [window]
     bool window_state_sticky = true;  // on all workspaces

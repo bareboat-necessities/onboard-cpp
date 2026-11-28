@@ -42,6 +42,10 @@ Copyright: 2016, Francesco Fumanti <francesco.fumanti@gmx.net>
            2006-2007, Chris Jones <chris.e.jones@gmail.com>
 License: GPL-3+
 
+Files: data/sounds/*
+Copyright: 2013, Gerd Kohlberger <lowfi@chello.at>
+License: GPL-3+
+
 Files: data/emojione/*
 Copyright: Emoji provided free by EmojiOne (http://emojione.com)
 License: CC-BY-4.0

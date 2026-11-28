@@ -47,7 +47,7 @@ constexpr const char* UNSUPPORTED[] = {
     "layout_new_button", "layout_remove_button", "layout_about_button", "new_theme_button", "delete_theme_button",
     "customize_theme_button", "system_theme_tracking_enabled_toggle",
     // Keyboard
-    "audio_feedback_enabled_toggle", "audio_feedback_place_in_space_toggle", "upper_case_on_right_click_toggle",
+    "upper_case_on_right_click_toggle",
     "sticky_key_release_on_hide_delay_spinbutton", "touch_input_combobox", "input_event_source_combobox",
     "inter_key_stroke_delay_spinbutton",
     // Auto-show
@@ -205,6 +205,10 @@ bool SettingsDialog::build()
                   s.touch_feedback_size = v < 20.0 ? 0 : static_cast<int>(std::lround(v));  // 0: automatic
                   update_dependent_widgets();
               });
+    bind_check("audio_feedback_enabled_toggle", [&s] { return s.audio_feedback_enabled; },
+               [&s](bool v) { s.audio_feedback_enabled = v; });
+    bind_check("audio_feedback_place_in_space_toggle", [&s] { return s.audio_feedback_place_in_space; },
+               [&s](bool v) { s.audio_feedback_place_in_space = v; });
     bind_check("show_secondary_labels_toggle", [&s] { return s.show_secondary_labels; },
                [&s](bool v) { s.show_secondary_labels = v; });
     bind_combo(

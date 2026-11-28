@@ -138,6 +138,8 @@ public:
     /// Settings changed from the keyboard itself (e.g. the click column
     /// toggle); lets the application persist them.
     std::function<void()> on_settings_changed;
+    /// Play the key press sound (audio feedback).
+    std::function<void()> on_key_sound;
     void set_click_simulator(ClickSimulator* cs);
     ClickSimulator* click_simulator() const { return click_sim_; }
     void register_view(KeyboardView* view);

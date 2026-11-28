@@ -27,6 +27,7 @@ class IconPalette;
 class DBusService;
 class AutoShow;
 class SettingsDialog;
+class Sound;
 
 struct CommandLineOptions {
     std::string layout;
@@ -89,6 +90,7 @@ private:
     std::unique_ptr<GdkKeymapAdapter> keymap_;
     std::unique_ptr<VirtKey> virtkey_;
     std::unique_ptr<ClickSimulator> click_sim_;
+    std::unique_ptr<Sound> sound_;
     std::optional<Theme> theme_;
     std::optional<ColorScheme> color_scheme_;
     std::unique_ptr<Renderer> renderer_;

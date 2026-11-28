@@ -59,6 +59,7 @@ struct Settings {
 
     // [window]
     bool window_state_sticky = true;  // on all workspaces
+    int window_handles = 3;  // frame handles: 0 none, 1 move only, 2 corners, 3 corners and edges
     double transparency = 0.0;        // percent, whole window
     bool enable_inactive_transparency = false;
     double inactive_transparency = 50.0;     // percent

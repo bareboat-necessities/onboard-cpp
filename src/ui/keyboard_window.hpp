@@ -54,6 +54,7 @@ public:
     void show_touch_feedback(Key& key) override;
     void hide_touch_feedback(Key* key) override;
     void show_settings() override;
+    void show_touch_handles(bool show) override;
     void edit_snippet(int snippet_id) override;
     void quit() override;
 
@@ -61,6 +62,10 @@ public:
     void apply_window_settings();
     void invalidate_for_resize();
     void move_docked(int y);
+    std::vector<Handle> touch_handle_ids() const;
+    Rect touch_handle_rect(Handle h) const;
+    std::optional<Handle> touch_handle_at(Point p) const;
+    void draw_touch_handles(cairo_t* cr) const;
     void end_docked_move();
     void close_key_popup();
     /// Close the popup from within its own event handlers.
@@ -157,6 +162,10 @@ private:
     Key* hover_key_ = nullptr;
     bool inactive_ = false;  // inactive transparency applies
     gint64 last_move_resize_time_ = 0;
+    bool touch_handles_active_ = false;
+    std::optional<Handle> touch_handle_pressed_;
+    std::optional<Handle> touch_handle_prelight_;
+    Timer touch_handles_timer_;
     int docked_drag_y_ = 0;  // dragging a docked keyboard (move key)
     Timer inactive_timer_;
 

@@ -42,7 +42,7 @@ constexpr const char* UNSUPPORTED[] = {
     "onboard_xembed_toggle", "show_tooltips_toggle", "status_icon_toggle", "status_icon_provider_combobox",
     "status_icon_left_click_action_combobox",
     // Window
-    "num_window_handles_combobox", "num_icon_palette_handles_combobox",
+    "num_icon_palette_handles_combobox",
     // Layout, Theme
     "layout_new_button", "layout_remove_button", "layout_about_button", "new_theme_button", "delete_theme_button",
     "customize_theme_button", "system_theme_tracking_enabled_toggle",
@@ -168,6 +168,9 @@ bool SettingsDialog::build()
     bind_check("window_state_sticky_toggle", [&s] { return s.window_state_sticky; },
                [&s](bool v) { s.window_state_sticky = v; });
     bind_check("force_to_top_toggle", [&s] { return s.force_to_top; }, [&s](bool v) { s.force_to_top = v; });
+    bind_combo(
+        "num_window_handles_combobox", [&s] { return std::to_string(std::clamp(s.window_handles, 0, 3)); },
+        [&s](const std::string& id) { s.window_handles = std::atoi(id.c_str()); });
     bind_check("keep_aspect_ratio_toggle", [&s] { return s.keep_aspect_ratio; },
                [&s](bool v) { s.keep_aspect_ratio = v; });
     bind_spin("transparency_spinbutton", [&s] { return s.transparency; }, [&s](double v) { s.transparency = v; });
@@ -254,7 +257,6 @@ bool SettingsDialog::build()
     // show what Onboard would do by default in the insensitive combos
     for (const auto& [id, value] : {std::pair{"status_icon_provider_combobox", "0"},
                                     {"status_icon_left_click_action_combobox", "0"},
-                                    {"num_window_handles_combobox", "0"},
                                     {"num_icon_palette_handles_combobox", "0"},
                                     {"touch_input_combobox", "2"},
                                     {"input_event_source_combobox", "0"},

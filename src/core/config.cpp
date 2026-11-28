@@ -182,6 +182,7 @@ void Config::load_file(const fs::path& file)
     }
 
     read_bool(k, "window", "window-state-sticky", s.window_state_sticky);
+    read_int(k, "window", "window-handles", s.window_handles);
     read_double(k, "window", "transparency", s.transparency);
     read_bool(k, "window", "enable-inactive-transparency", s.enable_inactive_transparency);
     read_double(k, "window", "inactive-transparency", s.inactive_transparency);
@@ -274,6 +275,7 @@ bool Config::save() const
     g_key_file_set_boolean(k, "window", "force-to-top", s.force_to_top);
 
     g_key_file_set_boolean(k, "window", "window-state-sticky", s.window_state_sticky);
+    g_key_file_set_integer(k, "window", "window-handles", s.window_handles);
 
     g_key_file_set_string(k, "window", "transparency", fmt_double(s.transparency).c_str());
 

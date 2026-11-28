@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Onboard (C++)
+Name=Onboard Keyboard
 GenericName=On-screen keyboard
 Comment=Flexible on-screen keyboard for touch screens
 Exec=onboard-cpp

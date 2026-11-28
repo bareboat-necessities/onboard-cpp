@@ -235,10 +235,16 @@ TEST(compact_layout_structure)
     opt.layout_dirs = {data_dir / "layouts"};
     auto layout = load_layout(data_dir / "layouts" / "Compact.onboard", opt);
 
+    // alpha, numbers, utils, utils.snippets; the emoji and symbol palette
+    // sublayers aren't supported and get dropped together with their buttons
     const auto& ids = layout->layer_ids();
-    CHECK_EQ(ids.size(), 6u);
+    CHECK_EQ(ids.size(), 4u);
     CHECK_EQ(ids[0], std::string("alpha"));
-    CHECK_EQ(layout->layer_ids("utils").size(), 3u);
+    CHECK_EQ(layout->layer_ids("utils").size(), 1u);
+    CHECK_EQ(layout->layer_ids("utils").front(), std::string("utils.snippets"));
+    for (Key* k : layout->item().global_keys())
+        if (k->id == "sublayer0" || k->id == "sublayer1")
+            CHECK(!k->visible);
 
     // keycode key labeled from the keymap, template attributes applied
     Key* a = nullptr;

@@ -33,8 +33,9 @@ Ported from Onboard:
 - Preferences dialog: layout, theme, window, docking, key behavior,
   snippets, start at login
 
-Not ported (yet): word suggestions/prediction, scanning for switch access,
-mouse click helpers, the theme editor and layout-specific settings.
+Not ported (yet): word suggestions/prediction, the emoji and symbol
+palettes (their pages are left out of the layouts), scanning for switch
+access, mouse click helpers, the theme editor and layout-specific settings.
 
 ## Install on a Raspberry Pi
 

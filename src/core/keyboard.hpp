@@ -170,6 +170,8 @@ public:
     bool has_input_sequences() const;
 
 private:
+    template <class F>
+    void for_each_view(F&& f);
     enum class ModSource { Keyboard, KeySynth };
 
     void on_layout_loaded();

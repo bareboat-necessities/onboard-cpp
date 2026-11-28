@@ -236,6 +236,17 @@ void Keyboard::register_view(KeyboardView* view)
 
 void Keyboard::deregister_view(KeyboardView* view) { remove(views_, view); }
 
+template <class F>
+void Keyboard::for_each_view(F&& f)
+{
+    // Views may come and go while being notified (e.g. hiding the window
+    // closes a key popup, which deregisters it); iterate over a snapshot.
+    const std::vector<KeyboardView*> snapshot = views_;
+    for (KeyboardView* v : snapshot)
+        if (contains(views_, v))
+            f(*v);
+}
+
 void Keyboard::reset()
 {
     // Keep caps-lock state on layout changes to prevent LP #1313176.
@@ -280,8 +291,7 @@ void Keyboard::on_layout_loaded()
     // Button controllers may hide items; settle the logical geometry so views
     // can derive the layout's aspect ratio before the first allocation.
     layout_->item().update_log_rects();
-    for (KeyboardView* v : views_)
-        v->on_layout_loaded();
+    for_each_view([&](KeyboardView& v) { v.on_layout_loaded(); });
     invalidate_ui();
     commit_ui_updates();
 }
@@ -348,10 +358,8 @@ void Keyboard::set_visible(bool visible)
 {
     unlock_visibility();  // unlock frequently in case of stuck keys
     if (!visible)
-        for (KeyboardView* v : views_)
-            v->hide_touch_feedback(nullptr);
-    for (KeyboardView* v : views_)
-        v->set_visible(visible);
+        for_each_view([&](KeyboardView& v) { v.hide_touch_feedback(nullptr); });
+    for_each_view([&](KeyboardView& v) { v.set_visible(visible); });
 }
 
 void Keyboard::toggle_visible() { set_visible(!is_visible().value_or(false)); }
@@ -386,20 +394,17 @@ void Keyboard::unlock_and_apply_visibility()
 
 void Keyboard::redraw(const std::vector<Key*>& keys, bool invalidate)
 {
-    for (KeyboardView* v : views_)
-        v->redraw(keys, invalidate);
+    for_each_view([&](KeyboardView& v) { v.redraw(keys, invalidate); });
 }
 
 void Keyboard::redraw_all()
 {
-    for (KeyboardView* v : views_)
-        v->redraw_all();
+    for_each_view([&](KeyboardView& v) { v.redraw_all(); });
 }
 
 void Keyboard::redraw_labels(bool invalidate)
 {
-    for (KeyboardView* v : views_)
-        v->redraw_labels(invalidate);
+    for_each_view([&](KeyboardView& v) { v.redraw_labels(invalidate); });
 }
 
 void Keyboard::commit_ui_updates()
@@ -413,10 +418,8 @@ void Keyboard::commit_ui_updates()
     if (mask & UIMask::LAYERS)
         update_visible_layers();
     if (mask & UIMask::LAYOUT)
-        for (KeyboardView* v : views_)
-            v->update_layout();
-    for (KeyboardView* v : views_)
-        v->apply_ui_updates(mask);
+        for_each_view([&](KeyboardView& v) { v.update_layout(); });
+    for_each_view([&](KeyboardView& v) { v.apply_ui_updates(mask); });
     if (mask & UIMask::REDRAW)
         redraw_all();
     invalidated_ui_ = 0;
@@ -1253,8 +1256,7 @@ void Keyboard::release_locked_sticky_keys(bool release_all)
 
 void Keyboard::release_pressed_keys()
 {
-    for (KeyboardView* v : views_)
-        v->hide_touch_feedback(nullptr);
+    for_each_view([&](KeyboardView& v) { v.hide_touch_feedback(nullptr); });
     for (auto& [key, timer] : unpress_timers_)
         key->pressed = false;
     unpress_timers_.clear();
@@ -1311,8 +1313,7 @@ void Keyboard::on_key_unpressed(Key& key)
         return;
     Key* k = &key;
     popup_hide_timer_.start_once(settings_.popup_duration, [this, k] {
-        for (KeyboardView* v : views_)
-            v->hide_touch_feedback(k);
+        for_each_view([&](KeyboardView& v) { v.hide_touch_feedback(k); });
         if (popup_key_ == k)
             popup_key_ = nullptr;
     });

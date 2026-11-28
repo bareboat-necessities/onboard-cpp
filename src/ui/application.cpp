@@ -7,6 +7,7 @@
 #include "auto_show.hpp"
 #include "core/layout_loader.hpp"
 #include "core/log.hpp"
+#include "core/util.hpp"
 #include "dbus_service.hpp"
 #include "icon_palette.hpp"
 #include "keyboard_window.hpp"
@@ -164,6 +165,7 @@ bool Application::load_layout()
     }
     if (window_)
         window_->apply_window_settings();  // layout aspect affects the default size
+    trim_memory();  // the XML documents and the previous layout are gone
     return true;
 }
 

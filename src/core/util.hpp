@@ -37,4 +37,8 @@ struct Version {
     auto operator<=>(const Version&) const = default;
 };
 
+/// Return freed heap memory to the system (glibc); call after dropping
+/// large temporary structures such as a parsed layout tree.
+void trim_memory();
+
 }  // namespace onboard

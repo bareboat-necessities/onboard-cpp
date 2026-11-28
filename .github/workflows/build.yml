@@ -43,7 +43,7 @@ jobs:
       - name: End-to-end typing test (Xvfb, XTest)
         run: |
           out=$(BUILD_DIR=build tests/e2e/run.sh LFSH AC06 AD03 CAPS AC09 CAPS AC09 \
-                long:AD03 sleep:0.3 gdbus:Hide prop:Visible gdbus:Show prop:Visible)
+                long:AD03 sleep:0.3 gdbus:Hide prop:Visible gdbus:Show prop:Visible mem)
           echo "$out"
           echo "--- onboard.log"; cat build/e2e/onboard.log
           grep -q 'text=\[H\]' <<<"$out"
@@ -52,6 +52,10 @@ jobs:
           grep -q 'text=\[l\]' <<<"$out"
           grep -q 'PROP: (<false>,)' <<<"$out"
           grep -q 'PROP: (<true>,)' <<<"$out"
+          # memory budget: GDK's GL setup alone would add ~45 MB
+          rss=$(grep -o 'VmRSS: [0-9]*' <<<"$out" | awk '{print $2}')
+          echo "RSS: ${rss} kB"
+          test "$rss" -lt 60000
 
   deb:
     name: deb ${{ matrix.distro }} ${{ matrix.arch }}

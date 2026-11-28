@@ -3,6 +3,10 @@
 
 #include "util.hpp"
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 #include <glib.h>
 
 #include <algorithm>
@@ -137,5 +141,12 @@ Version Version::from_string(std::string_view s)
 }
 
 std::string Version::to_string() const { return std::to_string(major) + "." + std::to_string(minor); }
+
+void trim_memory()
+{
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
 
 }  // namespace onboard

@@ -15,6 +15,7 @@
 #   gdbus:METHOD     call org.onboard.Onboard.Keyboard.METHOD
 #   prop:NAME        read a D-Bus property
 #   struts           print _NET_WM_STRUT_PARTIAL of top-level windows
+#   mem              print the keyboard's memory use (RSS, PSS)
 #
 # Results: $OUT/typed.txt (key events seen by the client), $OUT/onboard.log.
 # Requires Xvfb, dbus-daemon, gdbus, a C compiler with Xlib/XTest headers.
@@ -68,6 +69,9 @@ for k in "$@"; do
     shot:*) import -window root "${k#shot:}" ;;
     sleep:*) sleep "${k#sleep:}" ;;
     struts) "$OUT/xstruts" ;;
+    smaps) awk '/^[0-9a-f]+-/{f=$6} /^Rss:/{r[f]+=$2} END{for (k in r) printf "SMAPS: %6d kB %s\n", r[k], k}' /proc/$OB/smaps | sort -k2 -nr | head -25 ;;
+    mem) awk '/^(VmRSS|VmHWM|RssAnon|RssFile):/{printf "%s %s kB  ", $1, $2} END{print ""}' /proc/$OB/status | sed 's/^/MEM: /'
+         awk '/^Pss:/{s+=$2} /^Private_Dirty:/{d+=$2} END{printf "MEM: PSS %d kB, private dirty %d kB\n", s, d}' /proc/$OB/smaps ;;
     cmd:*) "$BUILD_DIR/onboard-cpp" ${k#cmd:} 2>&1 | sed 's/^/CMD: /'; sleep 0.4 ;;
     gdbus:*) dbus_call "org.onboard.Onboard.Keyboard.${k#gdbus:}" | sed 's/^/GDBUS: /'; sleep 0.4 ;;
     prop:*) dbus_call org.freedesktop.DBus.Properties.Get org.onboard.Onboard.Keyboard "${k#prop:}" | sed 's/^/PROP: /' ;;

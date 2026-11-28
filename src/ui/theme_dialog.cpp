@@ -406,10 +406,16 @@ std::string create_theme_copy(Application& app, GtkWindow* parent)
         base += (c == '/' || c == '\\') ? '_' : c;
     if (base.empty())
         return {};
-    theme->name = name;
-    if (!theme->save(app.config().user_dir() / "themes" / (base + ".theme")))
+    // never overwrite an existing theme: number the copy instead
+    const fs::path dir = app.config().user_dir() / "themes";
+    std::string unique = base;
+    std::error_code ec;
+    for (int n = 2; fs::exists(dir / (unique + ".theme"), ec) || app.config().find_theme(unique); ++n)
+        unique = base + " " + std::to_string(n);
+    theme->name = unique == base ? name : name + unique.substr(base.size());
+    if (!theme->save(dir / (unique + ".theme")))
         return {};
-    return base;
+    return unique;
 }
 
 }  // namespace onboard

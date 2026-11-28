@@ -122,7 +122,7 @@ if(ONBOARD_WITH_UINPUT)
     target_compile_definitions(onboard-platform PUBLIC ONBOARD_HAVE_UINPUT=1)
     # Wayland virtual keyboard for characters outside the system keymap
     if(ONBOARD_WITH_WAYLAND)
-        pkg_check_modules(WAYLAND_CLIENT IMPORTED_TARGET wayland-client)
+        pkg_check_modules(WAYLAND_CLIENT IMPORTED_TARGET wayland-client xkbcommon)
         if(WAYLAND_CLIENT_FOUND)
             target_sources(onboard-platform PRIVATE src/platform/wayland_vkbd.cpp)
             target_link_libraries(onboard-platform PUBLIC PkgConfig::WAYLAND_CLIENT)

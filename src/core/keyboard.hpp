@@ -52,6 +52,9 @@ public:
     virtual void unlock_mod(uint32_t mod_mask) = 0;
     /// The system keyboard layout changed: refresh cached keymaps.
     virtual void reload_keymap() {}
+    /// A keymap of the backend's own is temporarily in effect (Wayland
+    /// virtual keyboard); keymap changes seen now aren't the user's.
+    virtual bool keymap_is_temporary() const { return false; }
 };
 
 /// Converts the next primary click elsewhere on screen into a secondary,
@@ -282,6 +285,7 @@ private:
 
     Settings& settings_;
     VirtKey* vk_ = nullptr;
+    std::map<uint32_t, int> pressed_keysyms_;  // keysym -> keycode sent at press
     std::vector<KeyboardView*> views_;
     std::unique_ptr<LayoutRoot> layout_;
     const ColorScheme* color_scheme_ = nullptr;

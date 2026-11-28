@@ -4,14 +4,18 @@
 #include "wayland_vkbd.hpp"
 
 #include "core/log.hpp"
+#include "keymap_gdk.hpp"
 
+#include <glib.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include <sys/mman.h>
 #include <unistd.h>
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -109,12 +113,31 @@ bool WaylandVirtualKeyboard::connect()
     wl_display_roundtrip(display_);  // a protocol error (no permission) shows up here
     if (!keyboard_)
         return false;
+    // The regular keymap, to restore it once typing is done; otherwise
+    // clients keep our few-key keymap until the next physical key press.
+    if (xkb_context* ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS)) {
+        const SystemKeyboardLayout sl = wayland_system_layout();
+        xkb_rule_names names{};
+        names.layout = sl.layout.empty() ? nullptr : sl.layout.c_str();
+        names.variant = sl.variant.empty() ? nullptr : sl.variant.c_str();
+        names.model = sl.model.empty() ? nullptr : sl.model.c_str();
+        if (xkb_keymap* km = xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS)) {
+            if (char* text = xkb_keymap_get_as_string(km, XKB_KEYMAP_FORMAT_TEXT_V1)) {
+                system_keymap_ = text;
+                free(text);
+            }
+            xkb_keymap_unref(km);
+        }
+        xkb_context_unref(ctx);
+    }
     OB_INFO(LOG, "virtual keyboard ready for characters outside the keymap");
     return true;
 }
 
 WaylandVirtualKeyboard::~WaylandVirtualKeyboard()
 {
+    if (restore_source_)
+        g_source_remove(restore_source_);
     if (keyboard_)
         wl_proxy_marshal_flags(proxy(keyboard_), REQ_DESTROY, nullptr, wl_proxy_get_version(proxy(keyboard_)),
                                WL_MARSHAL_FLAG_DESTROY);
@@ -128,6 +151,14 @@ WaylandVirtualKeyboard::~WaylandVirtualKeyboard()
         wl_display_flush(display_);
         wl_display_disconnect(display_);
     }
+}
+
+bool WaylandVirtualKeyboard::has_keysym(uint32_t keysym) const
+{
+    for (uint32_t k : keysyms_)
+        if (k == keysym)
+            return true;
+    return false;
 }
 
 int WaylandVirtualKeyboard::slot_for_keysym(uint32_t keysym)
@@ -155,6 +186,12 @@ bool WaylandVirtualKeyboard::upload_keymap()
         km += "key <K" + std::to_string(i) + "> {[ " + keysym_text(keysyms_[i]) + " ]};\n";
     km += "};\n};\n";
 
+    keymap_dirty_ = !upload(km);
+    return !keymap_dirty_;
+}
+
+bool WaylandVirtualKeyboard::upload(const std::string& km)
+{
     const int fd = memfd_create("onboard-keymap", MFD_CLOEXEC);
     if (fd < 0)
         return false;
@@ -164,8 +201,24 @@ bool WaylandVirtualKeyboard::upload_keymap()
         wl_proxy_marshal_flags(proxy(keyboard_), REQ_KEYMAP, nullptr, wl_proxy_get_version(proxy(keyboard_)), 0,
                                KEYMAP_FORMAT_XKB_V1, fd, static_cast<uint32_t>(size));
     close(fd);  // the request carries a duplicate
-    keymap_dirty_ = !ok;
     return ok;
+}
+
+void WaylandVirtualKeyboard::restore_system_keymap()
+{
+    restore_source_ = 0;
+    if (!keyboard_ || system_keymap_.empty())
+        return;
+    if (upload(system_keymap_)) {
+        keymap_dirty_ = true;  // our keysyms need theirs again next time
+        wl_display_flush(display_);
+    }
+}
+
+int WaylandVirtualKeyboard::on_restore_timeout(void* self)
+{
+    static_cast<WaylandVirtualKeyboard*>(self)->restore_system_keymap();
+    return G_SOURCE_REMOVE;
 }
 
 void WaylandVirtualKeyboard::key(int slot, bool press)
@@ -175,9 +228,15 @@ void WaylandVirtualKeyboard::key(int slot, bool press)
     if (keymap_dirty_ && !upload_keymap())
         return;
     // evdev code = xkb keycode - 8
+    if (restore_source_) {
+        g_source_remove(restore_source_);
+        restore_source_ = 0;
+    }
     wl_proxy_marshal_flags(proxy(keyboard_), REQ_KEY, nullptr, wl_proxy_get_version(proxy(keyboard_)), 0, now_ms(),
                            static_cast<uint32_t>(slot + 1), press ? KEY_STATE_PRESSED : KEY_STATE_RELEASED);
     wl_display_flush(display_);
+    if (!press)  // hand the regular keymap back once typing pauses
+        restore_source_ = g_timeout_add(300, &WaylandVirtualKeyboard::on_restore_timeout, this);
 }
 
 }  // namespace onboard

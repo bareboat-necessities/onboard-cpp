@@ -1367,6 +1367,11 @@ void KeyboardWindow::begin_drag(Handle handle, Point root)
     drag_handle_ = handle;
     drag_start_root_ = root;
     drag_start_rect_ = current_rect_;
+    if (app_.settings().docking_enabled) {
+        // a tap or long press without motion must leave it where it is
+        drag_start_rect_ = dock_rect();
+        docked_drag_y_ = drag_start_rect_.y;
+    }
     if (!layer_shell_) {
         // the actual window position, the WM may have moved it
         GtkWindow* w = GTK_WINDOW(window_);

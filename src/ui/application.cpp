@@ -215,6 +215,10 @@ void Application::reload_layout()
         reload_timer_.start_once(1.0, [this] { reload_layout(); });
         return;
     }
+    if (virtkey_ && virtkey_->keymap_is_temporary()) {  // our virtual keymap, wait until it's handed back
+        reload_timer_.start_once(1.0, [this] { reload_layout(); });
+        return;
+    }
     const std::string sig = keymap_->signature();
     if (sig == keymap_signature_) {
         OB_DEBUG(LOG, "keymap unchanged, not reloading layout");

@@ -1510,6 +1510,7 @@ void Keyboard::press_keysym(uint32_t keysym)
     const auto [keycode, mask] = vk_->keycode_from_keysym(keysym);
     if (mask)
         lock_temporary_modifiers(ModSource::KeySynth, mask);
+    pressed_keysyms_[keysym] = keycode;  // the release must go the same way
     press_keycode(keycode);
 }
 
@@ -1517,7 +1518,13 @@ void Keyboard::release_keysym(uint32_t keysym)
 {
     if (!vk_ || !keysym)
         return;
-    const auto [keycode, mask] = vk_->keycode_from_keysym(keysym);
+    int keycode = 0;
+    if (const auto it = pressed_keysyms_.find(keysym); it != pressed_keysyms_.end()) {
+        keycode = it->second;
+        pressed_keysyms_.erase(it);
+    } else {
+        keycode = vk_->keycode_from_keysym(keysym).first;
+    }
     release_keycode(keycode);
     unlock_temporary_modifiers(ModSource::KeySynth);
 }

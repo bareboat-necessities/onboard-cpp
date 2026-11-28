@@ -43,10 +43,22 @@ export ONBOARD_CPP_DATA_DIR=$SRC_DIR/data
 ONBOARD_CPP_DUMP_KEYS=1 ${E2E_WRAPPER:-} "$BUILD_DIR/onboard-cpp" -d "${OBDEBUG:-info}" ${ONBOARD_ARGS:-} \
     > "$OUT/keys.txt" 2> "$OUT/onboard.log" &
 OB=$!
-sleep 2.5
+# wait for the first draw, which dumps the key positions
+for _ in $(seq 100); do
+    grep -q '^KEY ' "$OUT/keys.txt" 2>/dev/null && break
+    sleep 0.2
+done
+grep -q '^KEY ' "$OUT/keys.txt" || echo "e2e: keyboard didn't come up" >&2
+sleep 0.5
 
 key() { grep "^KEY $1 " "$OUT/keys.txt" | head -1 | awk '{print $3, $4}'; }
-click() { "$OUT/xclick" $(key "$1") "${2:-30}"; sleep 0.15; }
+click() {
+    local pos
+    pos=$(key "$1")
+    if [ -z "$pos" ]; then echo "e2e: no key '$1'" >&2; return; fi
+    "$OUT/xclick" $pos "${2:-30}"
+    sleep 0.15
+}
 dbus_call() {
     gdbus call --session --dest org.onboard.Onboard --object-path /org/onboard/Onboard/Keyboard --method "$@"
 }

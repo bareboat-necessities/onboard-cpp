@@ -240,8 +240,9 @@ TEST(compact_layout_structure)
     const auto& ids = layout->layer_ids();
     CHECK_EQ(ids.size(), 4u);
     CHECK_EQ(ids[0], std::string("alpha"));
-    CHECK_EQ(layout->layer_ids("utils").size(), 1u);
-    CHECK_EQ(layout->layer_ids("utils").front(), std::string("utils.snippets"));
+    const std::vector<std::string> utils = layout->layer_ids("utils");
+    CHECK_EQ(utils.size(), 1u);
+    CHECK(!utils.empty() && utils.front() == "utils.snippets");
     for (Key* k : layout->item().global_keys())
         if (k->id == "sublayer0" || k->id == "sublayer1")
             CHECK(!k->visible);

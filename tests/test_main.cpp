@@ -12,6 +12,8 @@ int main(int argc, char** argv)
         if (argc > 1 && std::strstr(c.name, argv[1]) == nullptr)
             continue;
         ++run;
+        // flushed, so a crashing test is identifiable in CI logs
+        std::cout << "[ RUN] " << c.name << std::endl;
         try {
             c.fn();
             std::cout << "[ OK ] " << c.name << "\n";

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Onboard (C++)
+GenericName=On-screen keyboard
+Comment=Start the on-screen keyboard at login
+Exec=onboard-cpp --startup-delay=2
+TryExec=onboard-cpp
+Icon=onboard-cpp
+Terminal=false
+NoDisplay=true
+X-GNOME-AutoRestart=true

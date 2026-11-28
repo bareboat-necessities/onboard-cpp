@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Onboard (C++)
+GenericName=On-screen keyboard
+Comment=Flexible on-screen keyboard for touch screens
+Exec=onboard-cpp
+TryExec=onboard-cpp
+Icon=onboard-cpp
+Terminal=false
+StartupNotify=false
+Categories=Utility;Accessibility;
+Keywords=onscreen;keyboard;osk;touch;accessibility;utility;

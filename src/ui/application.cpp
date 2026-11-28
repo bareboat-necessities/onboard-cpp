@@ -1,0 +1,300 @@
+// Copyright © 2008-2017 Onboard developers (see AUTHORS.onboard)
+// Copyright © 2026 onboard-cpp contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "application.hpp"
+
+#include "auto_show.hpp"
+#include "core/layout_loader.hpp"
+#include "core/log.hpp"
+#include "dbus_service.hpp"
+#include "icon_palette.hpp"
+#include "keyboard_window.hpp"
+#include "platform/key_synth.hpp"
+#include "settings_dialog.hpp"
+
+namespace onboard {
+
+namespace {
+constexpr std::string_view LOG = "Application";
+constexpr const char* FALLBACK_THEME = "Classic Onboard";
+constexpr const char* FALLBACK_LAYOUT = "Compact";
+}  // namespace
+
+Application::Application(Config& config, CommandLineOptions options) : config_(config), options_(std::move(options))
+{
+    Settings& s = config_.settings();
+    if (!options_.layout.empty())
+        s.layout = options_.layout;
+    if (!options_.theme.empty())
+        s.theme = options_.theme;
+    if (options_.dock)
+        s.docking_enabled = *options_.dock;
+}
+
+Application::~Application()
+{
+    save_timer_.stop();
+    reload_timer_.stop();
+    if (keymap_) {
+        GdkKeymap* km = keymap_->gdk_keymap();
+        if (keys_changed_id_)
+            g_signal_handler_disconnect(km, keys_changed_id_);
+        if (state_changed_id_)
+            g_signal_handler_disconnect(km, state_changed_id_);
+    }
+    // release latched modifiers and pressed keys before the backend goes away
+    if (keyboard_)
+        keyboard_->reset();
+    settings_dialog_.reset();
+    auto_show_.reset();
+    dbus_.reset();
+    icon_palette_.reset();
+    window_.reset();
+    keyboard_.reset();
+    renderer_.reset();
+    virtkey_.reset();
+}
+
+bool Application::init()
+{
+    GdkDisplay* display = gdk_display_get_default();
+    keymap_ = std::make_unique<GdkKeymapAdapter>(display);
+    virtkey_ = create_virtkey(display, settings().key_synth);
+
+    if (!load_theme())
+        return false;
+
+    PangoContext* pctx = gdk_pango_context_get_for_screen(gdk_display_get_default_screen(display));
+    renderer_ = std::make_unique<Renderer>(pctx);
+    g_object_unref(pctx);
+    renderer_->set_image_dirs(config_.image_dirs());
+    renderer_->set_theme(theme());
+    renderer_->set_color_scheme(color_scheme());
+
+    keyboard_ = std::make_unique<Keyboard>(settings());
+    keyboard_->set_virtkey(virtkey_.get());
+
+    window_ = std::make_unique<KeyboardWindow>(*this);
+    if (!load_layout())
+        return false;
+
+    GdkKeymap* km = keymap_->gdk_keymap();
+    keys_changed_id_ = g_signal_connect(km, "keys-changed", G_CALLBACK(on_keys_changed), this);
+    state_changed_id_ = g_signal_connect(km, "state-changed", G_CALLBACK(on_state_changed), this);
+    sync_modifiers();
+
+    icon_palette_ = std::make_unique<IconPalette>(*this);
+    dbus_ = std::make_unique<DBusService>(*this);
+    if (settings().auto_show_enabled)
+        auto_show_ = std::make_unique<AutoShow>(*this);
+
+    const bool hidden = options_.start_hidden || settings().start_hidden || settings().auto_show_enabled;
+    keyboard_->set_visible(!hidden);
+    if (hidden)
+        on_keyboard_visibility_changed(false);
+    return true;
+}
+
+void Application::quit()
+{
+    if (save_timer_.is_running()) {
+        save_timer_.stop();
+        config_.save();
+    }
+    gtk_main_quit();
+}
+
+bool Application::load_theme()
+{
+    std::optional<std::filesystem::path> file = config_.find_theme(settings().theme);
+    if (!file) {
+        OB_WARN(LOG, "theme '", settings().theme, "' not found, falling back to '", FALLBACK_THEME, "'");
+        file = config_.find_theme(FALLBACK_THEME);
+    }
+    std::optional<Theme> theme = file ? Theme::load(*file) : std::nullopt;
+    if (!theme) {
+        OB_ERROR(LOG, "no usable theme found in ", config_.data_dir().string());
+        return false;
+    }
+    std::optional<ColorScheme> scheme;
+    if (auto cs = config_.find_color_scheme(theme->color_scheme_basename))
+        scheme = ColorScheme::load(*cs);
+    if (!scheme)
+        OB_WARN(LOG, "color scheme '", theme->color_scheme_basename, "' not found");
+
+    // The keyboard model points into theme_ and color_scheme_; replace them
+    // only together with the layout.
+    theme_ = std::move(theme);
+    color_scheme_ = std::move(scheme);
+    return true;
+}
+
+bool Application::load_layout()
+{
+    std::optional<std::filesystem::path> file = config_.find_layout(settings().layout);
+    if (!file) {
+        OB_WARN(LOG, "layout '", settings().layout, "' not found, falling back to '", FALLBACK_LAYOUT, "'");
+        file = config_.find_layout(FALLBACK_LAYOUT);
+    }
+    if (!file) {
+        OB_ERROR(LOG, "no usable layout found in ", config_.data_dir().string());
+        return false;
+    }
+
+    LayoutLoadOptions opt;
+    opt.keymap = keymap_.get();
+    opt.theme = theme();
+    opt.color_scheme = color_scheme();
+    opt.layout_dirs = config_.layout_dirs();
+    opt.physical_layout = settings().physical_layout;
+    opt.snippet_label = [this](int n) -> std::string {
+        const auto it = settings().snippets.find(n);
+        return it != settings().snippets.end() ? it->second.label : std::string();
+    };
+    try {
+        keymap_signature_ = keymap_->signature();
+        auto layout = ::onboard::load_layout(*file, opt);
+        loaded_layout_file_ = file->string();
+        keyboard_->set_layout(std::move(layout), color_scheme());
+    }
+    catch (const std::exception& ex) {
+        OB_ERROR(LOG, "loading layout '", file->string(), "' failed: ", ex.what());
+        return keyboard_->layout() != nullptr;
+    }
+    if (window_)
+        window_->apply_window_settings();  // layout aspect affects the default size
+    return true;
+}
+
+void Application::reload_layout()
+{
+    // Don't reload while typing; X11 keysym remapping triggers keys-changed.
+    if (keyboard_->is_typing() || keyboard_->has_input_sequences()) {
+        reload_timer_.start_once(1.0, [this] { reload_layout(); });
+        return;
+    }
+    const std::string sig = keymap_->signature();
+    if (sig == keymap_signature_) {
+        OB_DEBUG(LOG, "keymap unchanged, not reloading layout");
+        sync_modifiers();
+        return;
+    }
+    OB_INFO(LOG, "keyboard layout changed, reloading layout");
+    load_layout();
+    sync_modifiers();
+}
+
+void Application::sync_modifiers()
+{
+    if (keyboard_ && keymap_)
+        keyboard_->set_modifiers(keymap_->modifier_state());
+}
+
+void Application::on_keys_changed(GdkKeymap*, gpointer data)
+{
+    auto* self = static_cast<Application*>(data);
+    self->reload_timer_.start_once(0.5, [self] { self->reload_layout(); });
+}
+
+void Application::on_state_changed(GdkKeymap*, gpointer data) { static_cast<Application*>(data)->sync_modifiers(); }
+
+void Application::apply_settings()
+{
+    Settings& s = settings();
+
+    // key synthesis backend
+    const char* current = virtkey_ ? virtkey_->name() : "";
+    const bool want_x = s.key_synth == KeySynthKind::XTest, want_u = s.key_synth == KeySynthKind::UInput;
+    if ((want_x && std::string_view(current) != "XTest") || (want_u && std::string_view(current) != "uinput")) {
+        keyboard_->reset();
+        keyboard_->set_virtkey(nullptr);
+        virtkey_ = create_virtkey(gdk_display_get_default(), s.key_synth);
+        keyboard_->set_virtkey(virtkey_.get());
+    }
+
+    // theme and layout; load_theme() keeps the old theme on failure
+    if (!load_theme())
+        OB_WARN(LOG, "keeping the previous theme");
+    renderer_->set_theme(theme());
+    renderer_->set_color_scheme(color_scheme());
+    renderer_->invalidate_shadow_quality();
+    load_layout();
+    sync_modifiers();
+
+    if (window_)
+        window_->apply_window_settings();
+    if (icon_palette_)
+        icon_palette_->set_visible(s.icon_palette_enabled && !is_keyboard_visible());
+
+    if (s.auto_show_enabled && !auto_show_)
+        auto_show_ = std::make_unique<AutoShow>(*this);
+    else if (!s.auto_show_enabled)
+        auto_show_.reset();
+
+    save_config_delayed();
+}
+
+void Application::save_config_delayed()
+{
+    save_timer_.start_once(2.0, [this] { config_.save(); });
+}
+
+// --- visibility --------------------------------------------------------------------
+
+void Application::show_keyboard()
+{
+    if (auto_show_)
+        auto_show_->lock_visible(true);
+    keyboard_->set_visible(true);
+}
+
+void Application::hide_keyboard()
+{
+    if (auto_show_)
+        auto_show_->lock_visible(false);
+    keyboard_->set_visible(false);
+}
+
+void Application::toggle_keyboard()
+{
+    if (is_keyboard_visible())
+        hide_keyboard();
+    else
+        show_keyboard();
+}
+
+void Application::show_keyboard_auto()
+{
+    if (dbus_ && dbus_->auto_show_paused())
+        return;
+    keyboard_->request_visibility(true);
+}
+
+void Application::hide_keyboard_auto()
+{
+    if (dbus_ && dbus_->auto_show_paused())
+        return;
+    keyboard_->request_visibility(false);
+}
+
+bool Application::is_keyboard_visible() const { return keyboard_ && keyboard_->is_visible().value_or(false); }
+
+void Application::on_keyboard_visibility_changed(bool visible)
+{
+    if (!visible && auto_show_)
+        auto_show_->lock_visible(false);
+    if (icon_palette_)
+        icon_palette_->set_visible(!visible && settings().icon_palette_enabled);
+    if (dbus_)
+        dbus_->emit_visible_changed(visible);
+}
+
+void Application::show_settings()
+{
+    if (!settings_dialog_)
+        settings_dialog_ = std::make_unique<SettingsDialog>(*this);
+    settings_dialog_->present();
+}
+
+}  // namespace onboard

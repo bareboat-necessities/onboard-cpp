@@ -1,0 +1,23 @@
+# udev rules for onboard-cpp on Wayland.
+#
+# On Wayland, where XTest is unavailable, onboard-cpp types by creating a
+# virtual keyboard through /dev/uinput. Rather than requiring membership of
+# the 'input' group, these rules use systemd-logind's 'uaccess' tag to grant
+# an ACL to the user logged in at the local seat.
+#
+# The file name matters: priority 72 runs just before 73-seat-late.rules,
+# which turns the tags set here into the seat0 tag and the actual ACL.
+#
+# The Debian package reloads the rules on installation. After a manual
+# install run:
+#     sudo udevadm control --reload-rules
+#     sudo udevadm trigger --action=add /dev/uinput
+
+# 1) Let the active user open /dev/uinput. static_node= makes sure the node
+#    exists before the uinput module is loaded on demand.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+
+# 2) Hand the virtual keyboard's event device to the seat, so the compositor
+#    (running as the user) can read the keys back.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Onboard-cpp on-screen keyboard", \
+    ENV{ID_SEAT}="seat0", TAG+="uaccess"

@@ -1,0 +1,125 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: unit + e2e tests (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            cmake ninja-build pkg-config g++ clang \
+            libgtk-3-dev librsvg2-dev libpugixml-dev libx11-dev libxtst-dev \
+            libgtk-layer-shell-dev libatspi2.0-dev \
+            xvfb dbus dbus-x11 libglib2.0-bin fonts-dejavu-core
+
+      - name: Build (GCC, warnings as errors)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-Werror
+          cmake --build build
+
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Build (Clang)
+        run: |
+          cmake -S . -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-Werror
+          cmake --build build-clang
+
+      - name: End-to-end typing test (Xvfb, XTest)
+        run: |
+          out=$(BUILD_DIR=build tests/e2e/run.sh LFSH AC06 AD03 CAPS AC09 CAPS AC09 \
+                long:AD03 sleep:0.3 gdbus:Hide prop:Visible gdbus:Show prop:Visible)
+          echo "$out"
+          echo "--- onboard.log"; cat build/e2e/onboard.log
+          grep -q 'text=\[H\]' <<<"$out"
+          grep -q 'text=\[e\]' <<<"$out"
+          grep -q 'text=\[L\]' <<<"$out"
+          grep -q 'text=\[l\]' <<<"$out"
+          grep -q 'PROP: (<false>,)' <<<"$out"
+          grep -q 'PROP: (<true>,)' <<<"$out"
+
+  deb:
+    name: deb ${{ matrix.distro }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { distro: bookworm, arch: arm64, runner: ubuntu-24.04-arm, platform: linux/arm64 }
+          - { distro: trixie, arch: arm64, runner: ubuntu-24.04-arm, platform: linux/arm64 }
+          # 32-bit Raspberry Pi OS on Pi 2 and newer (ARMv7), emulated
+          - { distro: bookworm, arch: armhf, runner: ubuntu-24.04, platform: linux/arm/v7 }
+          - { distro: trixie, arch: armhf, runner: ubuntu-24.04, platform: linux/arm/v7 }
+          - { distro: bookworm, arch: amd64, runner: ubuntu-24.04, platform: linux/amd64 }
+          - { distro: trixie, arch: amd64, runner: ubuntu-24.04, platform: linux/amd64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        if: matrix.arch == 'armhf'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+
+      - name: Build package
+        run: |
+          docker run --rm --platform ${{ matrix.platform }} \
+            -v "$PWD":/src -w /src \
+            -e VERSION_SUFFIX="+ci${{ github.run_number }}~${{ matrix.distro }}" \
+            -e GITHUB_SHA="${{ github.sha }}" \
+            debian:${{ matrix.distro }} ci/build-deb.sh
+
+      - name: Install and smoke-test in a clean container
+        run: |
+          docker run --rm --platform ${{ matrix.platform }} \
+            -v "$PWD":/src -w /src \
+            debian:${{ matrix.distro }} ci/test-deb.sh ./dist/onboard-cpp_*.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onboard-cpp_${{ matrix.distro }}_${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+
+  release:
+    name: attach packages to the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, deb]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: onboard-cpp_*
+      - name: Rename by distribution and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir upload
+          for dir in dist/onboard-cpp_*; do
+            distro=$(basename "$dir" | cut -d_ -f2)
+            for f in "$dir"/*.deb; do
+              cp "$f" "upload/${distro}_$(basename "$f")"
+            done
+          done
+          ls -l upload
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+            --title "onboard-cpp ${GITHUB_REF_NAME#v}" --generate-notes upload/*.deb \
+            || gh release upload "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --clobber upload/*.deb

@@ -1,0 +1,60 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: onboard-cpp
+Upstream-Contact: https://github.com/bareboat-necessities/onboard-cpp/issues
+Source: https://github.com/bareboat-necessities/onboard-cpp
+Comment: onboard-cpp is a C++ translation of Onboard
+ (https://github.com/onboard-osk/onboard). Copyright of the translated code
+ stays with the Onboard authors; layouts, themes and icons are Onboard's.
+
+Files: *
+Copyright: 2006-2017, Chris Jones <chris.e.jones@gmail.com>
+           2008-2017, Francesco Fumanti <francesco.fumanti@gmx.net>
+           2009-2017, marmuta <marmvta@gmail.com>
+           2011-2013, Gerd Kohlberger <lowfi@chello.at>
+           2026, onboard-cpp contributors
+License: GPL-3+
+
+Files: data/layouts/*
+Copyright: 2009-2016, marmuta <marmvta@gmail.com>
+           2010-2016, Francesco Fumanti <francesco.fumanti@gmx.net>
+License: GPL-3+
+
+Files: data/layouts/Whiteboard.onboard
+       data/layouts/Whiteboard_wide.onboard
+       data/layouts/Whiteboard-*.svg
+       data/layouts/Whiteboard_wide-*.svg
+Copyright: 2014, Johannes Almer
+           2014, marmuta <marmvta@gmail.com>
+           2016, Francesco Fumanti <francesco.fumanti@gmx.net>
+License: GPL-3+
+
+Files: data/themes/*
+Copyright: 2011-2016, marmuta <marmvta@gmail.com>
+           2010-2016, Francesco Fumanti <francesco.fumanti@gmx.net>
+           2011, Alan Bell <alanbell@ubuntu.com>
+License: GPL-3+
+
+Files: data/icons/*
+Copyright: 2016, Francesco Fumanti <francesco.fumanti@gmx.net>
+           2012-2016, marmuta <marmvta@gmail.com>
+           2012, Gerd Kohlberger <lowfi@chello.at>
+           2007, Martin Böhm <martin.bohm@kubuntu.org>
+           2006-2007, Chris Jones <chris.e.jones@gmail.com>
+License: GPL-3+
+
+License: GPL-3+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ You should have received a copy of the GNU General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in "/usr/share/common-licenses/GPL-3".

@@ -1,0 +1,50 @@
+.TH ONBOARD-CPP-RENDER 1 "November 2026" "onboard-cpp 0.1.0" "User Commands"
+.SH NAME
+onboard-cpp-render \- render an onboard-cpp layout to a PNG image
+.SH SYNOPSIS
+.B onboard-cpp-render
+[\fB\-d\fR \fIDATA_DIR\fR] [\fB\-l\fR \fILAYOUT\fR] [\fB\-t\fR \fITHEME\fR]
+[\fB\-s\fR \fIW\fBx\fIH\fR] [\fB\-L\fR \fILAYER\fR] [\fB\-m\fR \fIMODMASK\fR]
+[\fB\-\-opaque\fR] [\fB\-\-pressed\fR \fIKEYID\fR] [\fB\-\-active\fR \fIKEYID\fR]
+\fB\-o\fR \fIOUT.png\fR
+.SH DESCRIPTION
+Draws a keyboard layout with a theme into a PNG file without a display.
+Useful to preview layouts and themes, or to check rendering on a headless
+system.
+.SH OPTIONS
+.TP
+.BI \-d " DATA_DIR"
+Directory with \fIlayouts/\fR and \fIthemes/\fR (default:
+\fI/usr/share/onboard\-cpp\fR).
+.TP
+.BI \-l " LAYOUT"
+Layout name or \fI.onboard\fR file (default \fBCompact\fR).
+.TP
+.BI \-t " THEME"
+Theme name or \fI.theme\fR file (default \fBNightshade\fR).
+.TP
+.BI \-s " W" x H
+Image size in pixels.
+.TP
+.BI \-L " LAYER"
+Index of the layer to show (0 is the base layer).
+.TP
+.BI \-m " MODMASK"
+Modifier mask for the key labels (1 = Shift, 2 = Caps Lock, 128 = AltGr).
+.TP
+.B \-\-opaque
+Fill the background instead of leaving it transparent.
+.TP
+.BI \-\-pressed " KEYID"
+.TQ
+.BI \-\-active " KEYID"
+Draw the key with this id pressed or latched; may be repeated.
+.TP
+.BI \-o " OUT.png"
+Output file.
+.SH EXAMPLE
+.nf
+onboard\-cpp\-render \-l Compact \-t ModelM \-s 900x320 \-o compact.png
+.fi
+.SH SEE ALSO
+.BR onboard\-cpp (1)

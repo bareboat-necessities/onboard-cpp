@@ -1,0 +1,106 @@
+// Copyright © 2026 onboard-cpp contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Application object: owns configuration, theme, keyboard model, key
+// synthesis backend and all windows. Port of Onboard/OnboardGtk.py.
+
+#pragma once
+
+#include "core/color_scheme.hpp"
+#include "core/config.hpp"
+#include "core/keyboard.hpp"
+#include "core/theme.hpp"
+#include "core/timer.hpp"
+#include "platform/keymap_gdk.hpp"
+#include "render/renderer.hpp"
+
+#include <gtk/gtk.h>
+
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace onboard {
+
+class KeyboardWindow;
+class IconPalette;
+class DBusService;
+class AutoShow;
+class SettingsDialog;
+
+struct CommandLineOptions {
+    std::string layout;
+    std::string theme;
+    std::optional<int> x, y, width, height;
+    std::optional<bool> dock;
+    bool start_hidden = false;
+    bool use_layer_shell = false;  // decided by main()
+};
+
+class Application {
+public:
+    Application(Config& config, CommandLineOptions options);
+    ~Application();
+    Application(const Application&) = delete;
+    Application& operator=(const Application&) = delete;
+
+    /// Create windows and services. Returns false on fatal errors.
+    bool init();
+    void quit();
+
+    // visibility, used by D-Bus, the icon palette and auto-show
+    void show_keyboard();
+    void hide_keyboard();
+    void toggle_keyboard();
+    // auto-show requests; they don't lock the visibility
+    void show_keyboard_auto();
+    void hide_keyboard_auto();
+    bool is_keyboard_visible() const;
+    void on_keyboard_visibility_changed(bool visible);
+
+    void show_settings();
+    /// Re-read settings, reload theme and layout as needed.
+    void apply_settings();
+    void reload_layout();
+    void save_config_delayed();
+
+    Config& config() { return config_; }
+    Settings& settings() { return config_.settings(); }
+    Keyboard& keyboard() { return *keyboard_; }
+    Renderer& renderer() { return *renderer_; }
+    GdkKeymapAdapter& keymap() { return *keymap_; }
+    const Theme* theme() const { return theme_ ? &*theme_ : nullptr; }
+    const ColorScheme* color_scheme() const { return color_scheme_ ? &*color_scheme_ : nullptr; }
+    bool use_layer_shell() const { return options_.use_layer_shell; }
+    const CommandLineOptions& options() const { return options_; }
+    KeyboardWindow* keyboard_window() { return window_.get(); }
+
+private:
+    bool load_theme();
+    bool load_layout();
+    void sync_modifiers();
+    static void on_keys_changed(GdkKeymap* keymap, gpointer self);
+    static void on_state_changed(GdkKeymap* keymap, gpointer self);
+
+    Config& config_;
+    CommandLineOptions options_;
+    std::unique_ptr<GdkKeymapAdapter> keymap_;
+    std::unique_ptr<VirtKey> virtkey_;
+    std::optional<Theme> theme_;
+    std::optional<ColorScheme> color_scheme_;
+    std::unique_ptr<Renderer> renderer_;
+    std::unique_ptr<Keyboard> keyboard_;
+    std::unique_ptr<KeyboardWindow> window_;
+    std::unique_ptr<IconPalette> icon_palette_;
+    std::unique_ptr<DBusService> dbus_;
+    std::unique_ptr<AutoShow> auto_show_;
+    std::unique_ptr<SettingsDialog> settings_dialog_;
+    Timer reload_timer_;
+    Timer save_timer_;
+    gulong keys_changed_id_ = 0;
+    std::string keymap_signature_;
+    gulong state_changed_id_ = 0;
+    std::string loaded_layout_file_;
+};
+
+}  // namespace onboard

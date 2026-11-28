@@ -8,13 +8,15 @@
 #   KEYID            tap the key with this id (ids as in the .onboard/.svg files)
 #   long:KEYID       press for 0.9 s (long press)
 #   at:X,Y           tap at screen coordinates
-#   drag:X1,Y1,X2,Y2 press, move, release
+#   drag:X1,Y1,X2,Y2 press, hold (long press), move, release
+#   swipe:X1,Y1,X2,Y2 press, move right away, release
 #   shot:FILE        screenshot of the root window (ImageMagick 'import')
 #   sleep:SECONDS
 #   cmd:ARGS         run a second onboard-cpp with ARGS (e.g. cmd:--toggle)
 #   gdbus:METHOD     call org.onboard.Onboard.Keyboard.METHOD
 #   prop:NAME        read a D-Bus property
 #   struts           print _NET_WM_STRUT_PARTIAL of top-level windows
+#   mem              print the keyboard's memory use (RSS, PSS)
 #
 # Results: $OUT/typed.txt (key events seen by the client), $OUT/onboard.log.
 # Requires Xvfb, dbus-daemon, gdbus, a C compiler with Xlib/XTest headers.
@@ -51,7 +53,7 @@ done
 grep -q '^KEY ' "$OUT/keys.txt" || echo "e2e: keyboard didn't come up" >&2
 sleep 0.5
 
-key() { grep "^KEY $1 " "$OUT/keys.txt" | head -1 | awk '{print $3, $4}'; }
+key() { grep "^KEY $1 " "$OUT/keys.txt" | tail -1 | awk '{print $3, $4}'; }  # latest layout
 click() {
     local pos
     pos=$(key "$1")
@@ -68,12 +70,16 @@ for k in "$@"; do
     shot:*) import -window root "${k#shot:}" ;;
     sleep:*) sleep "${k#sleep:}" ;;
     struts) "$OUT/xstruts" ;;
+    smaps) awk '/^[0-9a-f]+-/{f=$6} /^Rss:/{r[f]+=$2} END{for (k in r) printf "SMAPS: %6d kB %s\n", r[k], k}' /proc/$OB/smaps | sort -k2 -nr | head -25 ;;
+    mem) awk '/^(VmRSS|VmHWM|RssAnon|RssFile):/{printf "%s %s kB  ", $1, $2} END{print ""}' /proc/$OB/status | sed 's/^/MEM: /'
+         awk '/^Pss:/{s+=$2} /^Private_Dirty:/{d+=$2} END{printf "MEM: PSS %d kB, private dirty %d kB\n", s, d}' /proc/$OB/smaps ;;
     cmd:*) "$BUILD_DIR/onboard-cpp" ${k#cmd:} 2>&1 | sed 's/^/CMD: /'; sleep 0.4 ;;
     gdbus:*) dbus_call "org.onboard.Onboard.Keyboard.${k#gdbus:}" | sed 's/^/GDBUS: /'; sleep 0.4 ;;
     prop:*) dbus_call org.freedesktop.DBus.Properties.Get org.onboard.Onboard.Keyboard "${k#prop:}" | sed 's/^/PROP: /' ;;
     long:*) click "${k#long:}" 900 ;;
     at:*) "$OUT/xclick" $(echo "${k#at:}" | tr , " "); sleep 0.2 ;;
     drag:*) "$OUT/xclick" drag $(echo "${k#drag:}" | tr , " "); sleep 0.2 ;;
+    swipe:*) "$OUT/xclick" swipe $(echo "${k#swipe:}" | tr , " "); sleep 0.2 ;;
     *) click "$k" ;;
     esac
 done

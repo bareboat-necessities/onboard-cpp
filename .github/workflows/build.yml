@@ -43,7 +43,7 @@ jobs:
       - name: End-to-end typing test (Xvfb, XTest)
         run: |
           out=$(BUILD_DIR=build tests/e2e/run.sh LFSH AC06 AD03 CAPS AC09 CAPS AC09 \
-                long:AD03 sleep:0.3 gdbus:Hide prop:Visible gdbus:Show prop:Visible)
+                long:AD03 sleep:0.3 gdbus:Hide prop:Visible gdbus:Show prop:Visible mem)
           echo "$out"
           echo "--- onboard.log"; cat build/e2e/onboard.log
           grep -q 'text=\[H\]' <<<"$out"
@@ -52,6 +52,27 @@ jobs:
           grep -q 'text=\[l\]' <<<"$out"
           grep -q 'PROP: (<false>,)' <<<"$out"
           grep -q 'PROP: (<true>,)' <<<"$out"
+          # memory budget: GDK's GL setup alone would add ~45 MB
+          rss=$(grep -o 'VmRSS: [0-9]*' <<<"$out" | awk '{print $2}')
+          echo "RSS: ${rss} kB"
+          test "$rss" -lt 60000
+
+      - name: End-to-end click helpers and character palettes
+        run: |
+          out=$(BUILD_DIR=build tests/e2e/run.sh \
+                showclick sleep:0.4 secondaryclick sleep:0.3 at:100,50 sleep:0.4 at:120,50 sleep:0.3 \
+                doubleclick sleep:0.3 at:140,60 sleep:0.5 \
+                secondaryclick sleep:0.3 LFSH sleep:0.3 at:160,60 sleep:0.4 showclick sleep:0.4 \
+                layer2 sleep:0.6 _palette_character0 sleep:0.5 \
+                layer2 sleep:0.5 sublayer1 sleep:0.6 _palette_character1 sleep:0.5)
+          echo "$out"
+          echo "--- onboard.log"; cat build/e2e/onboard.log
+          grep -q 'BUTTON press button=3 at 100,50' <<<"$out"     # secondary click
+          grep -q 'BUTTON press button=1 at 120,50' <<<"$out"     # then back to normal
+          test "$(grep -c 'BUTTON press button=1 at 140,60' <<<"$out")" -eq 2  # double click
+          grep -q 'BUTTON press button=3 at 160,60 state=0x1' <<<"$out"  # Shift latched after arming
+          grep -q 'text=\[😀\]' <<<"$out"
+          grep -q 'text=\[β\]' <<<"$out"
 
   deb:
     name: deb ${{ matrix.distro }} ${{ matrix.arch }}

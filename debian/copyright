@@ -42,6 +42,20 @@ Copyright: 2016, Francesco Fumanti <francesco.fumanti@gmx.net>
            2006-2007, Chris Jones <chris.e.jones@gmail.com>
 License: GPL-3+
 
+Files: data/emojione/*
+Copyright: Emoji provided free by EmojiOne (http://emojione.com)
+License: CC-BY-4.0
+Comment: EmojiOne 2 artwork, as shipped with Onboard.
+
+License: CC-BY-4.0
+ Creative Commons Attribution 4.0 International.
+ .
+ You are free to share and adapt the material for any purpose, even
+ commercially, as long as you give appropriate credit, provide a link to
+ the license and indicate if changes were made.
+ .
+ The full license text is at <https://creativecommons.org/licenses/by/4.0/legalcode>.
+
 License: GPL-3+
  This program is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by

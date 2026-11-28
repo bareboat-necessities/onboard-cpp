@@ -1,13 +1,19 @@
+// Copyright © 2008-2017 Onboard developers (see AUTHORS.onboard)
 // Copyright © 2026 onboard-cpp contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Preferences dialog for the settings this port supports. Changes apply
-// immediately and are saved to the user configuration file.
+// The preferences dialog: Onboard's own settings.ui (and docking dialog),
+// loaded with GtkBuilder and bound to onboard-cpp's settings. Options that
+// need features onboard-cpp doesn't have yet stay visible but insensitive.
 
 #pragma once
 
+#include "core/timer.hpp"
+
 #include <gtk/gtk.h>
 
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,53 +28,51 @@ public:
     SettingsDialog(const SettingsDialog&) = delete;
     SettingsDialog& operator=(const SettingsDialog&) = delete;
 
+    /// Show the dialog, building it if needed.
     void present();
 
-private:
-    GtkWidget* build_general_page();
-    GtkWidget* build_window_page();
-    GtkWidget* build_keyboard_page();
-    GtkWidget* build_snippets_page();
-    void apply();
-    void schedule_apply();
+    /// One widget bound to a setting.
+    struct Binding {
+        SettingsDialog* dialog = nullptr;
+        GtkWidget* widget = nullptr;
+        std::function<void()> load;   // setting -> widget
+        std::function<void()> store;  // widget -> setting
+    };
 
-    static void on_changed(GtkWidget*, gpointer self);
+private:
+    bool build();
+    void teardown();
+    GtkWidget* w(const char* id) const;
+
+    void bind_check(const char* id, std::function<bool()> get, std::function<void(bool)> set);
+    void bind_spin(const char* id, std::function<double()> get, std::function<void(double)> set);
+    void bind_combo(const char* id, std::function<std::string()> get, std::function<void(const std::string&)> set);
+    void unsupported(const char* id);
+    void update_dependent_widgets();
+    void changed();
+
+    void init_pages();
+    void init_layout_page();
+    void init_theme_page();
+    void init_snippet_page();
+    void show_docking_dialog();
+
     static void on_response(GtkDialog*, int response, gpointer self);
-    static void on_start_at_login_toggled(GtkToggleButton* button, gpointer self);
+    static gboolean on_delete(GtkWidget*, GdkEvent*, gpointer self);
 
     Application& app_;
-    GtkWidget* dialog_ = nullptr;
-    bool updating_ = false;
-    guint apply_source_ = 0;
+    GtkBuilder* builder_ = nullptr;
+    GtkWidget* window_ = nullptr;
+    std::vector<std::unique_ptr<Binding>> bindings_;
+    bool loading_ = false;
+    Timer apply_timer_;
+    Timer teardown_timer_;
 
-    GtkWidget* layout_combo_ = nullptr;
-    GtkWidget* theme_combo_ = nullptr;
-    GtkWidget* secondary_labels_ = nullptr;
-    GtkWidget* touch_feedback_ = nullptr;
-    GtkWidget* start_hidden_ = nullptr;
-    GtkWidget* start_at_login_ = nullptr;
-    GtkWidget* icon_palette_ = nullptr;
-    GtkWidget* auto_show_ = nullptr;
-
-    GtkWidget* docking_ = nullptr;
-    GtkWidget* docking_edge_ = nullptr;
-    GtkWidget* dock_expand_ = nullptr;
-    GtkWidget* shrink_workarea_ = nullptr;
-    GtkWidget* force_to_top_ = nullptr;
-    GtkWidget* decoration_ = nullptr;
-    GtkWidget* transparent_bg_ = nullptr;
-    GtkWidget* transparency_ = nullptr;
-    GtkWidget* keep_aspect_ = nullptr;
-
-    GtkWidget* key_action_ = nullptr;
-    GtkWidget* sticky_behavior_ = nullptr;
-    GtkWidget* long_press_ = nullptr;
-    GtkWidget* key_synth_ = nullptr;
-    GtkWidget* physical_layout_ = nullptr;
-
-    std::vector<std::pair<GtkWidget*, GtkWidget*>> snippet_entries_;  // label, text
-    std::vector<std::string> layout_names_;
-    std::vector<std::string> theme_names_;
+    // layout, theme and snippet pages
+    GtkTreeStore* layout_store_ = nullptr;
+    GtkListStore* theme_store_ = nullptr;
+    GtkListStore* snippet_store_ = nullptr;
+    GtkWidget* snippet_view_ = nullptr;
 };
 
 }  // namespace onboard

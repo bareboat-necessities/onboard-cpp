@@ -30,12 +30,21 @@ Ported from Onboard:
   Visible, AutoShowPaused) compatible with Onboard
 - Auto-show when a text field gets focus (AT-SPI)
 - Key synthesis through XTest (X11) or a virtual uinput keyboard (Wayland)
-- Preferences dialog: layout, theme, window, docking, key behavior,
-  snippets, start at login
+- Click helpers: make the next click a secondary (right), middle, double
+  or drag click — handy on touch screens (X11 and Wayland)
+- Emoji and symbol palettes with category keys and inertial scrolling,
+  using Onboard's EmojiOne images
+- Onboard's own preferences dialog (settings.ui), plus *Start
+  automatically at login*
+- Window, background and inactive transparency
 
-Not ported (yet): word suggestions/prediction, the emoji and symbol
-palettes (their pages are left out of the layouts), scanning for switch
-access, mouse click helpers, the theme editor and layout-specific settings.
+Not ported (yet): word suggestions/prediction and the rest of *Typing
+Assistance*, scanning for switch access, hover (dwell) click, sound
+feedback, touch handles for move/resize, the theme editor and the status
+icon. Their options are shown greyed out in the preferences.
+
+Memory: about 36 MB resident under X11 (most of it shared GTK libraries),
+roughly a third of the Python original.
 
 ## Install on a Raspberry Pi
 
@@ -69,6 +78,13 @@ automatically at login*.
   two keyboards don't compete.
 - Docking: `onboard-cpp --dock` keeps the keyboard at the bottom edge and
   makes maximized windows end above it.
+- Click helpers: after picking a click type, the next tap anywhere outside
+  the keyboard is caught by an invisible overlay and replayed as that click
+  through a virtual pointer (also uinput). A drag click takes two taps:
+  where to press and where to release.
+- Characters that aren't on the system keyboard layout (emoji, many
+  accented letters) can't be typed through uinput; this is the same in
+  Onboard. On X11 they work.
 
 On compositors without layer-shell, onboard-cpp restarts itself on
 XWayland and still types into all applications through uinput.
@@ -88,10 +104,16 @@ onboard-cpp --list-layouts | --list-themes
 
 Run `onboard-cpp --help` or `man onboard-cpp` for all options.
 
-Keys in the right column of the default *Compact* layout: hide, move (drag
-it), switch between letters and numbers/functions, preferences. Modifiers
-latch on the first tap and lock on the second. Long-press a letter for
-accented variants. Drag the window edges to resize.
+Keys in the right column of the default *Compact* layout: hide, click
+helpers (pointer icon) and move (drag it), letters, numbers/functions, and
+☰ for emoji, symbols, snippets and the preferences. Modifiers latch on the
+first tap and lock on the second. Long-press a letter for accented
+variants. Drag the window edges to resize.
+
+The click helper column offers middle, secondary (right), double and drag
+click: tap one, then click or tap where it should happen. Tap it again to
+cancel. On X11 a drag ends when the pointer rests for a second, as in
+Onboard.
 
 Show and hide from a panel button, a script or a GPIO handler:
 
@@ -122,6 +144,7 @@ sticky-key-behavior=all=cycle   # cycle, dblclick, latch, lock, push
 long-press-delay=0.5
 touch-feedback-enabled=false
 physical-layout=auto      # auto, ansi, iso
+show-click-buttons=false  # click helper column
 
 [window]
 docking-enabled=false
@@ -130,6 +153,10 @@ dock-expand=true
 docking-shrink-workarea=true
 force-to-top=false
 keep-aspect-ratio=false
+window-state-sticky=true  # show on all workspaces
+transparency=0            # percent
+enable-inactive-transparency=false
+inactive-transparency=50  # percent, after inactive-transparency-delay seconds
 
 [icon-palette]
 enabled=true
@@ -186,12 +213,13 @@ X11 client receives (see the comment at the top of the script).
 | `src/render`    | Cairo/Pango rendering of keys and layouts                        |
 | `src/platform`  | Keymap access, XTest and uinput key synthesis                    |
 | `src/ui`        | GTK windows, popups, icon, D-Bus service, auto-show, preferences |
-| `data`          | Onboard's layouts, themes and icons; desktop file, udev rule, man pages |
+| `data`          | Onboard's layouts, themes, icons, EmojiOne images and preferences UI; desktop file, udev rule, man pages |
 | `tests`         | Unit tests (`onboard-tests`) and the Xvfb end-to-end script      |
 
 ## License
 
-GPL-3.0-or-later, like Onboard. The layouts, themes and icons in `data/` are
+GPL-3.0-or-later, like Onboard. The emoji images in `data/emojione` are
+EmojiOne artwork (CC-BY 4.0), as shipped with Onboard. The layouts, themes and icons in `data/` are
 Onboard's (see `AUTHORS.onboard`); the C++ code is a translation of Onboard's
 Python sources by its original authors Chris Jones, Francesco Fumanti, Gerd
 Kohlberger, marmuta and contributors.

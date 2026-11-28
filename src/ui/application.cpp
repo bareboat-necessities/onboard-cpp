@@ -5,11 +5,14 @@
 #include "application.hpp"
 
 #include "auto_show.hpp"
+#include "click_sim_overlay.hpp"
 #include "core/layout_loader.hpp"
 #include "core/log.hpp"
+#include "core/util.hpp"
 #include "dbus_service.hpp"
 #include "icon_palette.hpp"
 #include "keyboard_window.hpp"
+#include "platform/click_sim.hpp"
 #include "platform/key_synth.hpp"
 #include "settings_dialog.hpp"
 
@@ -44,8 +47,11 @@ Application::~Application()
             g_signal_handler_disconnect(km, state_changed_id_);
     }
     // release latched modifiers and pressed keys before the backend goes away
-    if (keyboard_)
+    if (keyboard_) {
+        keyboard_->set_click_simulator(nullptr);
         keyboard_->reset();
+    }
+    click_sim_.reset();
     settings_dialog_.reset();
     auto_show_.reset();
     dbus_.reset();
@@ -74,6 +80,7 @@ bool Application::init()
 
     keyboard_ = std::make_unique<Keyboard>(settings());
     keyboard_->set_virtkey(virtkey_.get());
+    keyboard_->emoji_image_dir = config_.emoji_image_dir();
 
     window_ = std::make_unique<KeyboardWindow>(*this);
     if (!load_layout())
@@ -83,6 +90,9 @@ bool Application::init()
     keys_changed_id_ = g_signal_connect(km, "keys-changed", G_CALLBACK(on_keys_changed), this);
     state_changed_id_ = g_signal_connect(km, "state-changed", G_CALLBACK(on_state_changed), this);
     sync_modifiers();
+
+    init_click_simulator();
+    keyboard_->on_settings_changed = [this] { save_config_delayed(); };
 
     icon_palette_ = std::make_unique<IconPalette>(*this);
     dbus_ = std::make_unique<DBusService>(*this);
@@ -94,6 +104,33 @@ bool Application::init()
     if (hidden)
         on_keyboard_visibility_changed(false);
     return true;
+}
+
+void Application::init_click_simulator()
+{
+    if (use_layer_shell()) {
+        click_sim_ = create_click_simulator_overlay(*this);
+    }
+#ifdef ONBOARD_HAVE_X11
+    // Under XWayland the grab would only reach X11 clients: skip it there.
+    else if (!is_wayland_session()) {
+        click_sim_ = create_click_simulator_x11(gdk_display_get_default(), [this] {
+            // Clicks on the keyboard itself stay regular clicks, e.g. to
+            // latch a modifier for the mapped click or to cancel it.
+            std::vector<Rect> rects;
+            if (window_)
+                if (auto r = window_->visible_root_rect())
+                    rects.push_back(Rect{static_cast<double>(r->x), static_cast<double>(r->y),
+                                         static_cast<double>(r->width), static_cast<double>(r->height)});
+            return rects;
+        });
+    }
+#endif
+    if (click_sim_)
+        OB_INFO(LOG, "click simulator: ", click_sim_->name());
+    else
+        OB_INFO(LOG, "no click simulator for this session, click helpers hidden");
+    keyboard_->set_click_simulator(click_sim_.get());
 }
 
 void Application::quit()
@@ -164,6 +201,7 @@ bool Application::load_layout()
     }
     if (window_)
         window_->apply_window_settings();  // layout aspect affects the default size
+    trim_memory();  // the XML documents and the previous layout are gone
     return true;
 }
 
@@ -181,6 +219,8 @@ void Application::reload_layout()
         return;
     }
     OB_INFO(LOG, "keyboard layout changed, reloading layout");
+    if (virtkey_)
+        virtkey_->reload_keymap();  // explicit characters must resolve against the new map
     load_layout();
     sync_modifiers();
 }
@@ -197,7 +237,13 @@ void Application::on_keys_changed(GdkKeymap*, gpointer data)
     self->reload_timer_.start_once(0.5, [self] { self->reload_layout(); });
 }
 
-void Application::on_state_changed(GdkKeymap*, gpointer data) { static_cast<Application*>(data)->sync_modifiers(); }
+void Application::on_state_changed(GdkKeymap*, gpointer data)
+{
+    auto* self = static_cast<Application*>(data);
+    self->sync_modifiers();
+    if (self->click_sim_)
+        self->click_sim_->modifiers_changed();
+}
 
 void Application::apply_settings()
 {

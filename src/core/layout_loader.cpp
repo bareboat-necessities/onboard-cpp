@@ -789,41 +789,6 @@ void apply_word_suggestion_visibility(LayoutItem& root, bool enable)
     });
 }
 
-void drop_unsupported_palettes(LayoutItem& root)
-{
-    // Onboard fills these panels at runtime with scrollable emoji and symbol
-    // grids (CharacterPalette.py), which aren't ported. Remove their
-    // sublayers and the buttons leading there, so that e.g. Compact's
-    // utility layer opens on the snippets page instead of an empty one.
-    std::set<std::string> dropped;
-    root.for_each([&](LayoutItem& item) {
-        if (item.kind() != LayoutItem::Kind::Panel)
-            return;
-        const PanelClass pc = static_cast<LayoutPanel&>(item).panel_class;
-        if (pc != PanelClass::EmojiPalette && pc != PanelClass::SymbolPalette)
-            return;
-        item.visible = false;
-        for (LayoutItem* p = &item; p; p = p->parent()) {
-            if (!p->layer_id)
-                continue;
-            // only sublayers; dropping a top-level layer would renumber
-            // the layer0, layer1, ... buttons
-            if (p->layer_id->find('.') != std::string::npos) {
-                dropped.insert(*p->layer_id);
-                p->layer_id.reset();
-                p->visible = false;
-            }
-            break;
-        }
-    });
-    if (dropped.empty())
-        return;
-    for (Key* key : root.global_keys())
-        if (key->target_layer_id && dropped.contains(*key->target_layer_id))
-            key->visible = false;
-    OB_DEBUG(LOG, "dropped ", dropped.size(), " character palette layer(s)");
-}
-
 std::unique_ptr<LayoutRoot> load_layout(const fs::path& filename, const LayoutLoadOptions& options)
 {
     SystemKeyboardLayout sys;
@@ -841,7 +806,6 @@ std::unique_ptr<LayoutRoot> load_layout(const fs::path& filename, const LayoutLo
 
     purge_loading_data(*root);
     apply_word_suggestion_visibility(*root, options.word_suggestions);
-    drop_unsupported_palettes(*root);
 
     auto layout = std::make_unique<LayoutRoot>(std::move(root));
     fill_in_target_layer_ids(*layout);

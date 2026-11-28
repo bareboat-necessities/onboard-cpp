@@ -108,9 +108,11 @@ std::vector<fs::path> Config::layout_dirs() const { return {user_dir() / "layout
 
 std::vector<fs::path> Config::theme_dirs() const { return {user_dir() / "themes", data_dir_ / "themes"}; }
 
+fs::path Config::emoji_image_dir() const { return data_dir_ / "emojione" / "svg"; }
+
 std::vector<fs::path> Config::image_dirs() const
 {
-    return {user_dir() / "layouts" / "images", data_dir_ / "layouts" / "images"};
+    return {user_dir() / "layouts" / "images", data_dir_ / "layouts" / "images", emoji_image_dir()};
 }
 
 void Config::load()
@@ -163,6 +165,7 @@ void Config::load_file(const fs::path& file)
     read_double(k, "keyboard", "sticky-key-release-delay", s.sticky_key_release_delay);
     read_bool(k, "keyboard", "touch-feedback-enabled", s.touch_feedback_enabled);
     read_int(k, "keyboard", "touch-feedback-size", s.touch_feedback_size);
+    read_bool(k, "keyboard", "show-click-buttons", s.show_click_buttons);
     read_double(k, "keyboard", "popup-duration", s.popup_duration);
     if (auto v = get_string(k, "keyboard", "key-synth")) {
         const std::string ks = to_lower(trim(*v));
@@ -176,6 +179,12 @@ void Config::load_file(const fs::path& file)
         s.physical_layout = pl == "ansi" ? PhysicalLayout::Ansi : pl == "iso" ? PhysicalLayout::Iso : PhysicalLayout::Auto;
     }
 
+    read_bool(k, "window", "window-state-sticky", s.window_state_sticky);
+    read_double(k, "window", "transparency", s.transparency);
+    read_bool(k, "window", "enable-inactive-transparency", s.enable_inactive_transparency);
+    read_double(k, "window", "inactive-transparency", s.inactive_transparency);
+    read_double(k, "window", "inactive-transparency-delay", s.inactive_transparency_delay);
+    read_int(k, "preferences", "current-page", s.current_settings_page);
     read_bool(k, "window", "force-to-top", s.force_to_top);
     read_bool(k, "window", "window-decoration", s.window_decoration);
     read_bool(k, "window", "transparent-background", s.transparent_background);
@@ -246,6 +255,7 @@ bool Config::save() const
                           fmt_double(s.sticky_key_release_delay).c_str());
     g_key_file_set_boolean(k, "keyboard", "touch-feedback-enabled", s.touch_feedback_enabled);
     g_key_file_set_integer(k, "keyboard", "touch-feedback-size", s.touch_feedback_size);
+    g_key_file_set_boolean(k, "keyboard", "show-click-buttons", s.show_click_buttons);
     g_key_file_set_string(k, "keyboard", "popup-duration", fmt_double(s.popup_duration).c_str());
     const char* synth = s.key_synth == KeySynthKind::XTest    ? "xtest"
                         : s.key_synth == KeySynthKind::UInput ? "uinput"
@@ -258,6 +268,18 @@ bool Config::save() const
     g_key_file_set_string(k, "keyboard", "physical-layout", pl);
 
     g_key_file_set_boolean(k, "window", "force-to-top", s.force_to_top);
+
+    g_key_file_set_boolean(k, "window", "window-state-sticky", s.window_state_sticky);
+
+    g_key_file_set_string(k, "window", "transparency", fmt_double(s.transparency).c_str());
+
+    g_key_file_set_boolean(k, "window", "enable-inactive-transparency", s.enable_inactive_transparency);
+
+    g_key_file_set_string(k, "window", "inactive-transparency", fmt_double(s.inactive_transparency).c_str());
+
+    g_key_file_set_string(k, "window", "inactive-transparency-delay", fmt_double(s.inactive_transparency_delay).c_str());
+
+    g_key_file_set_integer(k, "preferences", "current-page", s.current_settings_page);
     g_key_file_set_boolean(k, "window", "window-decoration", s.window_decoration);
     g_key_file_set_boolean(k, "window", "transparent-background", s.transparent_background);
     g_key_file_set_string(k, "window", "background-transparency", fmt_double(s.background_transparency).c_str());

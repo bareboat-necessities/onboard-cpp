@@ -84,6 +84,7 @@ private:
     void draw_dish_key_background(cairo_t* cr, LayoutRoot& layout, double alpha, LayoutItem* item,
                                   const LayerId& layer_id);
     void draw_shadows(cairo_t* cr, LayoutRoot& layout, const LayerId& layer_id, LOD lod, const Rect& damage);
+    void draw_separators(cairo_t* cr, const std::vector<Rect>& rects, const Rect& damage);
     void draw_tree(cairo_t* cr, LayoutRoot& layout, LayoutItem& item, const Rect& damage, LOD lod, bool cached);
     bool draw_background(cairo_t* cr, LayoutRoot& layout, const ViewStyle& style, const Rect& allocation,
                          LOD lod);

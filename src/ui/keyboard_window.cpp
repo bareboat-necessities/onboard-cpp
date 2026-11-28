@@ -4,6 +4,8 @@
 
 #include "keyboard_window.hpp"
 
+#include "core/character_palette.hpp"
+
 #include "application.hpp"
 #include "core/log.hpp"
 #include "key_popup.hpp"
@@ -56,7 +58,8 @@ KeyboardWindow::KeyboardWindow(Application& app)
     gtk_window_set_keep_above(w, TRUE);
     gtk_window_set_skip_taskbar_hint(w, TRUE);
     gtk_window_set_skip_pager_hint(w, TRUE);
-    gtk_window_stick(w);
+    if (app_.settings().window_state_sticky)
+        gtk_window_stick(w);
 
     gtk_widget_add_events(window_, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK |
                                        GDK_TOUCH_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_ENTER_NOTIFY_MASK |
@@ -79,6 +82,7 @@ KeyboardWindow::KeyboardWindow(Application& app)
     g_signal_connect(window_, "motion-notify-event", G_CALLBACK(on_motion), this);
     g_signal_connect(window_, "touch-event", G_CALLBACK(on_touch), this);
     g_signal_connect(window_, "leave-notify-event", G_CALLBACK(on_leave), this);
+    g_signal_connect(window_, "enter-notify-event", G_CALLBACK(on_enter), this);
     g_signal_connect(window_, "realize", G_CALLBACK(on_realize), this);
     g_signal_connect(window_, "screen-changed", G_CALLBACK(on_screen_changed), this);
     g_signal_connect(window_, "delete-event", G_CALLBACK(on_delete), this);
@@ -136,10 +140,47 @@ bool KeyboardWindow::can_move() const
 // window setup and geometry
 // ---------------------------------------------------------------------------
 
+double KeyboardWindow::current_opacity() const
+{
+    const Settings& s = app_.settings();
+    double t = s.transparency;
+    if (inactive_ && s.enable_inactive_transparency)
+        t = s.inactive_transparency;
+    return std::clamp(1.0 - t / 100.0, 0.05, 1.0);
+}
+
+void KeyboardWindow::set_inactive(bool inactive)
+{
+    inactive_timer_.stop();
+    if (inactive_ != inactive) {
+        inactive_ = inactive;
+        if (app_.settings().enable_inactive_transparency)
+            gtk_widget_queue_draw(window_);
+    }
+}
+
+void KeyboardWindow::start_inactive_timer()
+{
+    const Settings& s = app_.settings();
+    if (!s.enable_inactive_transparency || !sequences_.empty())
+        return;
+    inactive_timer_.start_once(std::max(0.0, s.inactive_transparency_delay), [this] { set_inactive(true); });
+}
+
 void KeyboardWindow::apply_window_settings()
 {
     const Settings& s = app_.settings();
     GtkWindow* w = GTK_WINDOW(window_);
+
+    if (!layer_shell_) {
+        if (s.window_state_sticky)
+            gtk_window_stick(w);
+        else
+            gtk_window_unstick(w);
+    }
+    set_inactive(false);
+    start_inactive_timer();
+    gtk_widget_queue_draw(window_);
 
     if (!layer_shell_) {
         gtk_window_set_decorated(w, s.window_decoration);
@@ -419,6 +460,34 @@ void KeyboardWindow::redraw(const std::vector<Key*>& keys, bool invalidate)
         key_popup_->redraw(keys, invalidate);
 }
 
+void KeyboardWindow::redraw_item(LayoutItem& item)
+{
+    if (!gtk_widget_get_realized(window_))
+        return;
+    const Rect r = item.canvas_border_rect().inflate(2.0);
+    gtk_widget_queue_draw_area(window_, static_cast<int>(std::floor(r.x)), static_cast<int>(std::floor(r.y)),
+                               static_cast<int>(std::ceil(r.w)) + 1, static_cast<int>(std::ceil(r.h)) + 1);
+}
+
+void KeyboardWindow::forget_keys(const std::vector<Key*>& keys)
+{
+    const auto gone = [&](const Key* k) { return k && std::find(keys.begin(), keys.end(), k) != keys.end(); };
+    if (gone(hover_key_))
+        hover_key_ = nullptr;
+    if (gone(last_click_key_))
+        last_click_key_ = nullptr;
+    for (auto& [id, seq] : sequences_) {
+        if (gone(seq->active_key)) {
+            seq->active_key = nullptr;
+            seq->long_press_timer.stop();
+        }
+        if (gone(seq->initial_active_key))
+            seq->initial_active_key = nullptr;
+    }
+    for (Key* k : keys)
+        hide_touch_feedback(k);
+}
+
 void KeyboardWindow::redraw_all()
 {
     gtk_widget_queue_draw(window_);
@@ -442,6 +511,8 @@ void KeyboardWindow::apply_ui_updates(unsigned mask)
 {
     if (mask & UIMask::SIZE)
         invalidate_for_resize();
+    if (mask & (UIMask::LAYOUT | UIMask::LAYERS | UIMask::SIZE))
+        dump_keys_pending_ = true;
 }
 
 void KeyboardWindow::on_layout_loaded()
@@ -492,6 +563,8 @@ void KeyboardWindow::update_layout_rect()
         rect = rect.align_rect(ra, 0.5);
     }
     layout->do_fit_inside_canvas(rect);
+    dump_keys_pending_ = true;
+    keyboard_.on_layout_fitted();  // palettes place their scrolled keys
 
     bool resized = false;
     for (auto& [key, r] : before) {
@@ -526,9 +599,26 @@ gboolean KeyboardWindow::on_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
     }
     if (!layout->font_sizes_valid())
         self->renderer_.update_labels(*layout, self->keyboard_.mod_mask());
+    // Window transparency, drawn here because toplevel opacity isn't
+    // available everywhere (e.g. GTK 3 on Wayland).
+    const double opacity = self->current_opacity();
+    const bool translucent = opacity < 0.999 && self->supports_alpha_;
+    if (translucent) {
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_rgba(cr, 0, 0, 0, 0);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        cairo_push_group(cr);
+    }
     self->renderer_.draw_layout(cr, *layout, self->view_style(), allocation, LOD::Full, !self->starting_up_);
-    if (self->starting_up_ && std::getenv("ONBOARD_CPP_DUMP_KEYS")) {
-        // test hook: print the screen position of every visible key
+    if (translucent) {
+        cairo_pop_group_to_source(cr);
+        cairo_paint_with_alpha(cr, opacity);
+    }
+    if (self->dump_keys_pending_ && std::getenv("ONBOARD_CPP_DUMP_KEYS")) {
+        // test hook: print the screen position of every visible key, again
+        // after each change of the visible layout (latest lines win)
+        self->dump_keys_pending_ = false;
         for (Key* key : layout->item().keys()) {
             if (!key->is_path_visible())
                 continue;
@@ -661,9 +751,16 @@ gboolean KeyboardWindow::on_touch(GtkWidget*, GdkEventTouch* ev, gpointer data)
     return TRUE;
 }
 
+gboolean KeyboardWindow::on_enter(GtkWidget*, GdkEventCrossing*, gpointer data)
+{
+    static_cast<KeyboardWindow*>(data)->set_inactive(false);
+    return FALSE;
+}
+
 gboolean KeyboardWindow::on_leave(GtkWidget*, GdkEventCrossing*, gpointer data)
 {
     auto* self = static_cast<KeyboardWindow*>(data);
+    self->start_inactive_timer();
     if (self->drag_handle_ == Handle::Nothing)
         self->set_cursor_for(Handle::Nothing);
     self->update_hover(nullptr);
@@ -697,6 +794,7 @@ void KeyboardWindow::sequence_begin(GdkEventSequence* id, bool touch, int button
     sequences_[id] = std::move(seq);
     current_sequence_ = s;
 
+    set_inactive(false);
     Key* key = key_at(p);
     OB_DEBUG(LOG, "sequence begin ", (touch ? "touch" : "pointer"), " at ", p.x, ",", p.y, " key=",
              key ? key->theme_id : std::string("-"));
@@ -711,6 +809,38 @@ void KeyboardWindow::sequence_begin(GdkEventSequence* id, bool touch, int button
         }
     }
 
+    // Emoji/symbol palettes scroll by dragging. On a character, wait a
+    // moment whether this turns into scrolling before pressing the key.
+    if (CharacterPalette* palette = keyboard_.palette_at(p)) {
+        s->palette = palette;
+        palette->drag_begin(p);
+        if (!palette->is_drag_active()) {
+            s->palette_timer.start_once(PALETTE_PRESS_DELAY, [this, id] {
+                const auto it = sequences_.find(id);
+                if (it == sequences_.end() || !it->second->palette)
+                    return;
+                Sequence& sq = *it->second;
+                sq.palette->drag_cancel();
+                sq.palette = nullptr;
+                begin_key_press(sq, key_at(sq.point));
+            });
+        }
+        current_sequence_ = nullptr;
+        return;
+    }
+
+    begin_key_press(*s, key);
+    current_sequence_ = nullptr;
+}
+
+void KeyboardWindow::begin_key_press(Sequence& seq, Key* key)
+{
+    Sequence* s = &seq;
+    GdkEventSequence* id = seq.id;
+    const guint32 time = seq.time;
+    const bool touch = seq.is_touch;
+    const int button = seq.button;
+    current_sequence_ = s;
     s->active_key = key;
     s->initial_active_key = key;
     if (key) {
@@ -773,6 +903,21 @@ void KeyboardWindow::sequence_update(GdkEventSequence* id, Point p, Point root, 
     s.point = p;
     s.root = root;
 
+    if (s.palette) {
+        s.palette->drag_update(p);
+        if (s.palette->is_drag_active()) {
+            s.palette_timer.stop();  // scrolling, no key press
+        }
+        else if (!s.palette->is_drag_pending()) {
+            // moved vertically: not a scroll after all, press the key now
+            s.palette_timer.stop();
+            s.palette = nullptr;
+            begin_key_press(s, key_at(p));
+            current_sequence_ = nullptr;
+        }
+        return;
+    }
+
     // redirect to the long press popup for drag selection
     if (key_popup_) {
         key_popup_->redirect_sequence_update(root);
@@ -814,9 +959,24 @@ void KeyboardWindow::sequence_end(GdkEventSequence* id, Point p, Point root, gui
     }
     std::unique_ptr<Sequence> seq = std::move(it->second);
     sequences_.erase(it);
+    start_inactive_timer();
     seq->point = p;
     seq->root = root;
     seq->long_press_timer.stop();
+
+    if (seq->palette) {
+        seq->palette_timer.stop();
+        if (seq->palette->is_drag_active() || cancel) {
+            seq->palette->drag_end();  // keeps coasting
+            return;
+        }
+        // a quick tap on a character: press it now, released below
+        seq->palette->drag_cancel();
+        seq->palette = nullptr;
+        begin_key_press(*seq, key_at(p));
+        current_sequence_ = nullptr;
+        seq->long_press_timer.stop();
+    }
 
     // end of a drag selection into the long press popup
     if (key_popup_ && key_popup_->got_motion()) {
@@ -1051,6 +1211,14 @@ GdkPoint KeyboardWindow::window_origin() const
         return {d.x, d.y};
     }
     return {current_rect_.x, current_rect_.y};
+}
+
+std::optional<GdkRectangle> KeyboardWindow::visible_root_rect() const
+{
+    if (!visible_ || !gtk_widget_get_mapped(window_))
+        return std::nullopt;
+    const GdkPoint o = window_origin();
+    return GdkRectangle{o.x, o.y, gtk_widget_get_allocated_width(window_), gtk_widget_get_allocated_height(window_)};
 }
 
 Point KeyboardWindow::to_root(double x, double y, double x_root, double y_root) const

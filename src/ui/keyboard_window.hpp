@@ -22,6 +22,7 @@ namespace onboard {
 
 class Application;
 class KeyPopup;
+class CharacterPalette;
 class TouchFeedbackPopup;
 
 /// Window frame handles for resizing (and moving).
@@ -37,6 +38,8 @@ public:
     // --- KeyboardView ---------------------------------------------------------
     void redraw(const std::vector<Key*>& keys, bool invalidate = true) override;
     void redraw_all() override;
+    void redraw_item(LayoutItem& item) override;
+    void forget_keys(const std::vector<Key*>& keys) override;
     void redraw_labels(bool invalidate) override;
     std::optional<bool> is_visible() const override;
     void set_visible(bool visible) override;
@@ -62,6 +65,8 @@ public:
     void close_key_popup_later(double delay);
     /// Canvas rect of a key in root window coordinates.
     GdkPoint window_origin() const;
+    /// The window's rectangle in root coordinates while it's shown.
+    std::optional<GdkRectangle> visible_root_rect() const;
     Point to_root(double x, double y, double x_root, double y_root) const;
     GdkRectangle key_root_rect(const Key& key) const;
     bool supports_alpha() const { return supports_alpha_; }
@@ -80,7 +85,12 @@ private:
         bool cancel_key_action = false;
         EventType event_type = EventType::Click;
         Timer long_press_timer;
+        CharacterPalette* palette = nullptr;  // scrolling a palette (maybe)
+        Timer palette_timer;                  // deferred key press in a palette
     };
+    static constexpr double PALETTE_PRESS_DELAY = 0.35;  // s, like Onboard
+
+    void begin_key_press(Sequence& seq, Key* key);
 
     // GTK signal handlers
     static gboolean on_draw(GtkWidget*, cairo_t* cr, gpointer self);
@@ -91,6 +101,10 @@ private:
     static gboolean on_motion(GtkWidget*, GdkEventMotion* ev, gpointer self);
     static gboolean on_touch(GtkWidget*, GdkEventTouch* ev, gpointer self);
     static gboolean on_leave(GtkWidget*, GdkEventCrossing* ev, gpointer self);
+    static gboolean on_enter(GtkWidget*, GdkEventCrossing* ev, gpointer self);
+    double current_opacity() const;
+    void set_inactive(bool inactive);
+    void start_inactive_timer();
     static void on_realize(GtkWidget*, gpointer self);
     static void on_screen_changed(GtkWidget*, GdkScreen*, gpointer self);
     static gboolean on_delete(GtkWidget*, GdkEvent*, gpointer self);
@@ -131,6 +145,7 @@ private:
     bool visible_ = false;
     bool layer_shell_ = false;
     bool starting_up_ = true;
+    bool dump_keys_pending_ = true;  // ONBOARD_CPP_DUMP_KEYS test hook
     Rect canvas_rect_;
     std::map<GdkEventSequence*, std::unique_ptr<Sequence>> sequences_;
     Sequence* current_sequence_ = nullptr;
@@ -138,6 +153,8 @@ private:
     Key* last_click_key_ = nullptr;
     guint32 last_click_time_ = 0;
     Key* hover_key_ = nullptr;
+    bool inactive_ = false;  // inactive transparency applies
+    Timer inactive_timer_;
 
     // move/resize
     Handle drag_handle_ = Handle::Nothing;

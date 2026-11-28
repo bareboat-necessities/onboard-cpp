@@ -4,6 +4,8 @@
 
 #include "keyboard.hpp"
 
+#include "character_palette.hpp"
+
 #include "canonical_equivalents.hpp"
 #include "log.hpp"
 #include "util.hpp"
@@ -187,22 +189,83 @@ public:
     }
 };
 
-/// Click helpers need a click simulator, which isn't ported: keep them and
-/// their toggle button hidden.
+/// Toggles the column of click helpers. Hidden when no click simulator is
+/// available for the session.
 class BCShowClick final : public ButtonController {
 public:
     using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        Settings& s = keyboard_.settings();
+        s.show_click_buttons = !s.show_click_buttons;
+        // Hiding the column cancels a pending click mapping.
+        if (!s.show_click_buttons)
+            if (ClickSimulator* cs = keyboard_.click_simulator())
+                cs->map_primary_click(ClickSimulator::PRIMARY_BUTTON, ClickType::Single);
+        keyboard_.invalidate_context_ui();
+        if (keyboard_.on_settings_changed)
+            keyboard_.on_settings_changed();
+    }
     void update() override
     {
-        set_visible(false);
+        const bool allowed = keyboard_.click_simulator() != nullptr;
+        set_visible(allowed);
+        const bool show = allowed && keyboard_.settings().show_click_buttons;
         if (LayoutRoot* layout = keyboard_.layout()) {
             layout->item().for_each([&](LayoutItem& item) {
                 if (item.group == "click")
-                    layout->set_item_visible(item, false);
+                    layout->set_item_visible(item, show);
                 else if (item.group == "noclick")
-                    layout->set_item_visible(item, true);
+                    layout->set_item_visible(item, !show);
             });
         }
+    }
+};
+
+/// Click type buttons: the next click elsewhere becomes a secondary,
+/// middle, double or drag click.
+class BCClick final : public ButtonController {
+public:
+    BCClick(Keyboard& kb, Key& key, int button, ClickType type)
+        : ButtonController(kb, key), button_(button), type_(type)
+    {
+    }
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        ClickSimulator* cs = keyboard_.click_simulator();
+        if (!cs)
+            return;
+        if (is_active())  // stop mapping, back to single primary clicks
+            cs->map_primary_click(ClickSimulator::PRIMARY_BUTTON, ClickType::Single);
+        else
+            cs->map_primary_click(button_, type_);
+        keyboard_.invalidate_context_ui();
+    }
+    void update() override
+    {
+        ClickSimulator* cs = keyboard_.click_simulator();
+        set_active(is_active());
+        set_sensitive(cs && cs->supports(button_, type_));
+    }
+
+private:
+    bool is_active() const
+    {
+        const ClickSimulator* cs = keyboard_.click_simulator();
+        return cs && cs->button() == button_ && cs->click_type() == type_;
+    }
+    int button_;
+    ClickType type_;
+};
+
+/// Category keys of the emoji and symbol palettes.
+class BCPaletteHeader final : public ButtonController {
+public:
+    using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        if (CharacterPalette* p = keyboard_.palette_for_header_key(&key_))
+            p->scroll_to_category(static_cast<int>(std::get<long long>(key_.code)));
     }
 };
 
@@ -218,7 +281,11 @@ public:
 
 Keyboard::Keyboard(Settings& settings) : settings_(settings) {}
 
-Keyboard::~Keyboard() { reset(); }
+Keyboard::~Keyboard()
+{
+    reset();
+    palettes_.clear();  // before the rest of the keyboard state goes away
+}
 
 int Keyboard::mod_index(uint32_t bit)
 {
@@ -274,6 +341,7 @@ void Keyboard::reset()
 void Keyboard::set_layout(std::unique_ptr<LayoutRoot> layout, const ColorScheme* color_scheme)
 {
     reset();
+    palettes_.clear();  // they refer to the old layout
     layout_.reset();
     layout_ = std::move(layout);
     color_scheme_ = color_scheme;
@@ -282,6 +350,21 @@ void Keyboard::set_layout(std::unique_ptr<LayoutRoot> layout, const ColorScheme*
 
 void Keyboard::on_layout_loaded()
 {
+    palettes_.clear();
+    layout_->item().for_each([&](LayoutItem& item) {
+        if (item.kind() != LayoutItem::Kind::Panel)
+            return;
+        auto& panel = static_cast<LayoutPanel&>(item);
+        if (panel.panel_class != PanelClass::EmojiPalette && panel.panel_class != PanelClass::SymbolPalette)
+            return;
+        if (!panel.items().empty() && panel.find_id("_character_grid"))
+            return;  // already built (shared panel)
+        auto palette = std::make_unique<CharacterPalette>(*this, panel, emoji_image_dir);
+        if (palette->build())
+            palettes_.push_back(std::move(palette));
+    });
+    layout_->invalidate_caches();
+
     // Labels decide key actions (e.g. delayed strokes for letters), so
     // configure them now rather than waiting for the first draw.
     for (Key* key : layout_->item().global_keys())
@@ -316,8 +399,20 @@ void Keyboard::init_button_controllers()
             bc = std::make_unique<BCQuit>(*this, *key);
         else if (id == "showclick")
             bc = std::make_unique<BCShowClick>(*this, *key);
+        else if (id.starts_with("_palette_header"))
+            bc = std::make_unique<BCPaletteHeader>(*this, *key);
+        else if (id == "singleclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Single);
+        else if (id == "middleclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::MIDDLE_BUTTON, ClickType::Single);
+        else if (id == "secondaryclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::SECONDARY_BUTTON, ClickType::Single);
+        else if (id == "doubleclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Double);
+        else if (id == "dragclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Drag);
         else if (key->is_click_type_key() || id == "hoverclick")
-            bc = std::make_unique<BCInsensitive>(*this, *key);
+            bc = std::make_unique<BCInsensitive>(*this, *key);  // hover click needs mousetweaks
         if (bc)
             controllers_[key] = std::move(bc);
     }
@@ -400,6 +495,33 @@ void Keyboard::redraw(const std::vector<Key*>& keys, bool invalidate)
 void Keyboard::redraw_all()
 {
     for_each_view([&](KeyboardView& v) { v.redraw_all(); });
+}
+
+void Keyboard::redraw_item(LayoutItem& item)
+{
+    for_each_view([&](KeyboardView& v) { v.redraw_item(item); });
+}
+
+CharacterPalette* Keyboard::palette_at(Point p) const
+{
+    for (const auto& palette : palettes_)
+        if (palette->grid_contains(p))
+            return palette.get();
+    return nullptr;
+}
+
+CharacterPalette* Keyboard::palette_for_header_key(const Key* key) const
+{
+    for (const auto& palette : palettes_)
+        if (palette->owns_header_key(key))
+            return palette.get();
+    return nullptr;
+}
+
+void Keyboard::on_layout_fitted()
+{
+    for (const auto& palette : palettes_)
+        palette->on_layout_fitted();
 }
 
 void Keyboard::redraw_labels(bool invalidate)
@@ -591,6 +713,11 @@ void Keyboard::key_up(Key* key, KeyboardView* view, const KeyEvent& ev, bool act
                 invalidate_context_ui();
         }
         else if (key->activated) {
+            // No action: the press was cancelled (long press, touch cancel,
+            // dragged away). Keys already sent on press, like BackSpace,
+            // still need their release, or they keep auto-repeating.
+            if (key->synth_pressed)
+                send_key_release(*key, view, ev);
             // long press: switch to layer 0 after long pressing snippets
             if (key->type == KeyType::Macro)
                 maybe_switch_to_first_layer(*key);
@@ -601,11 +728,10 @@ void Keyboard::key_up(Key* key, KeyboardView* view, const KeyEvent& ev, bool act
         if (extend_pressed_state && ev.is_touch) {
             // Keep the key pressed a little longer for clear touch feedback.
             auto timer = std::make_unique<Timer>();
-            // Finished timers stay in the map (at most one per key) until
-            // the key is pressed again or the keyboard resets.
             timer->start_once(UNPRESS_DELAY, [this, key] {
                 key->pressed = false;
                 on_key_unpressed(*key);
+                unpress_timers_.erase(key);  // destroys this timer; safe from its callback
             });
             unpress_timers_[key] = std::move(timer);
         }
@@ -789,6 +915,10 @@ void Keyboard::send_key_press(Key& key, KeyboardView* view, const KeyEvent& ev)
         key.activated = false;
         return;
     }
+    // Multi-character strings are typed on release; everything else of
+    // these types is pressed now and needs a matching release.
+    if (key.is_keystroke())
+        key.synth_pressed = *key.type != KeyType::Char || utf8_length(std::get<std::string>(key.code)) == 1;
     switch (*key.type) {
     case KeyType::Keycode:
         press_keycode(static_cast<int>(std::get<long long>(key.code)));
@@ -823,6 +953,7 @@ void Keyboard::send_key_release(Key& key, KeyboardView* view, const KeyEvent& ev
 {
     if (!key.type)
         return;
+    key.synth_pressed = false;
     switch (*key.type) {
     case KeyType::Char: {
         const auto& s = std::get<std::string>(key.code);
@@ -1252,6 +1383,43 @@ void Keyboard::release_locked_sticky_keys(bool release_all)
         }
     }
     redraw_labels(false);
+}
+
+void Keyboard::set_click_simulator(ClickSimulator* cs)
+{
+    if (click_sim_)
+        click_sim_->on_done = nullptr;
+    click_sim_ = cs;
+    if (cs) {
+        cs->on_done = [this] {
+            // like CSFloatingSlave: latched modifiers applied to the click
+            release_latched_sticky_keys();
+            invalidate_context_ui();
+            commit_ui_updates();
+        };
+    }
+    invalidate_context_ui();
+    commit_ui_updates();
+}
+
+void Keyboard::forget_keys(const std::vector<Key*>& keys)
+{
+    if (keys.empty())
+        return;
+    for_each_view([&](KeyboardView& v) { v.forget_keys(keys); });
+    for (Key* key : keys) {
+        if (key->synth_pressed)
+            send_key_release(*key, nullptr, KeyEvent{});
+        unpress_timers_.erase(key);
+        remove(pressed_keys_, key);
+        remove(latched_sticky_keys_, key);
+        remove(locked_sticky_keys_, key);
+        if (pressed_key_ == key)
+            pressed_key_ = nullptr;
+        if (last_alt_key_ == key)
+            last_alt_key_ = nullptr;
+        controllers_.erase(key);
+    }
 }
 
 void Keyboard::release_pressed_keys()

@@ -109,6 +109,20 @@ int main(int argc, char** argv)
         setenv("GDK_BACKEND", "x11", 1);
 #endif
 
+    // Memory: GDK 3 initializes OpenGL on X11 to pick visuals, which maps
+    // Mesa and LLVM (~45 MB RSS) although nothing here draws with GL. The
+    // AT-SPI bridge exports our own widgets to the accessibility bus, which
+    // an on-screen keyboard doesn't need. Both can be overridden from the
+    // environment. GDK reads GDK_GL while parsing options, so set it first;
+    // both are unset again once GTK is up, so launched programs don't
+    // inherit them.
+    const bool set_gl = !g_getenv("GDK_GL");
+    const bool set_at = !g_getenv("NO_AT_BRIDGE");
+    if (set_gl)
+        g_setenv("GDK_GL", "disable", TRUE);
+    if (set_at)
+        g_setenv("NO_AT_BRIDGE", "1", TRUE);
+
     // Parse options without opening the display, so informational options
     // work anywhere; the display is opened below.
     GError* error = nullptr;
@@ -156,6 +170,10 @@ int main(int argc, char** argv)
         std::cerr << "onboard-cpp: cannot open display\n";
         return 1;
     }
+    if (set_gl)
+        g_unsetenv("GDK_GL");
+    if (set_at)
+        g_unsetenv("NO_AT_BRIDGE");
 
     // A second start shows (or toggles) the running keyboard.
     if (forward_to_running_instance(opt_toggle)) {

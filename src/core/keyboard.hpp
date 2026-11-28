@@ -13,6 +13,8 @@
 #include "timer.hpp"
 
 #include <array>
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -48,6 +50,33 @@ public:
     virtual uint32_t keysym_from_unicode(char32_t ch) const = 0;
     virtual void lock_mod(uint32_t mod_mask) = 0;
     virtual void unlock_mod(uint32_t mod_mask) = 0;
+    /// The system keyboard layout changed: refresh cached keymaps.
+    virtual void reload_keymap() {}
+};
+
+/// Converts the next primary click elsewhere on screen into a secondary,
+/// middle, double or drag click (Onboard's click helpers).
+enum class ClickType { Single, Double, Drag };
+
+class ClickSimulator {
+public:
+    static constexpr int PRIMARY_BUTTON = 1;
+    static constexpr int MIDDLE_BUTTON = 2;
+    static constexpr int SECONDARY_BUTTON = 3;
+
+    virtual ~ClickSimulator() = default;
+    virtual const char* name() const = 0;
+    virtual bool supports(int button, ClickType type) const = 0;
+    /// Map the next primary click; PRIMARY_BUTTON/Single cancels.
+    virtual void map_primary_click(int button, ClickType type) = 0;
+    virtual int button() const = 0;
+    virtual ClickType click_type() const = 0;
+    /// The keyboard modifier state changed (e.g. a modifier was latched for
+    /// the mapped click).
+    virtual void modifiers_changed() {}
+
+    /// Called when a mapped click was performed or the mapping timed out.
+    std::function<void()> on_done;
 };
 
 /// Input event details passed along with key presses.
@@ -66,6 +95,10 @@ public:
 
     virtual void redraw(const std::vector<Key*>& keys, bool invalidate = true) = 0;
     virtual void redraw_all() = 0;
+    /// Redraw the area of a layout item (e.g. a scrolled panel).
+    virtual void redraw_item(LayoutItem& /*item*/) { redraw_all(); }
+    /// These keys are about to be destroyed: drop all references.
+    virtual void forget_keys(const std::vector<Key*>& /*keys*/) {}
     /// Reconfigure labels for the current modifiers and redraw changes.
     virtual void redraw_labels(bool invalidate) = 0;
     virtual std::optional<bool> is_visible() const { return std::nullopt; }
@@ -88,6 +121,7 @@ public:
 };
 
 class ButtonController;
+class CharacterPalette;
 
 class Keyboard {
 public:
@@ -101,6 +135,11 @@ public:
     // --- setup ----------------------------------------------------------------
     void set_virtkey(VirtKey* vk) { vk_ = vk; }
     VirtKey* virtkey() const { return vk_; }
+    /// Settings changed from the keyboard itself (e.g. the click column
+    /// toggle); lets the application persist them.
+    std::function<void()> on_settings_changed;
+    void set_click_simulator(ClickSimulator* cs);
+    ClickSimulator* click_simulator() const { return click_sim_; }
     void register_view(KeyboardView* view);
     void deregister_view(KeyboardView* view);
     KeyboardView* main_view() const { return views_.empty() ? nullptr : views_.front(); }
@@ -160,7 +199,17 @@ public:
     void commit_ui_updates();
     void redraw(const std::vector<Key*>& keys, bool invalidate = true);
     void redraw_all();
+    void redraw_item(LayoutItem& item);
     void redraw_labels(bool invalidate = true);
+
+    // --- character palettes ---------------------------------------------------
+    /// Where the emojione images are; emoji fall back to fonts without them.
+    std::filesystem::path emoji_image_dir;
+    /// The palette whose scrolled grid is at canvas point p, if any.
+    CharacterPalette* palette_at(Point p) const;
+    CharacterPalette* palette_for_header_key(const Key* key) const;
+    /// The views refit the layout: palettes reposition their keys.
+    void on_layout_fitted();
 
     /// Is Onboard currently or was it just recently sending text?
     bool is_typing() const;
@@ -168,6 +217,9 @@ public:
     ButtonController* button_controller(const Key* key) const;
     Key* find_key(std::string_view id) const;
     bool has_input_sequences() const;
+    /// Drop all references to keys that are about to be destroyed (popup
+    /// keys), releasing keystrokes still held for them.
+    void forget_keys(const std::vector<Key*>& keys);
 
 private:
     template <class F>
@@ -238,6 +290,9 @@ private:
     std::vector<std::pair<LayerId, LayerId>> active_layer_ids_;  // parent -> active, ordered
     bool layer_locked_ = false;
     Key* last_alt_key_ = nullptr;
+    ClickSimulator* click_sim_ = nullptr;
+    // after layout_: destroyed first, they refer to its panels
+    std::vector<std::unique_ptr<CharacterPalette>> palettes_;
     bool alt_locked_ = false;
 
     std::vector<Key*> pressed_keys_;

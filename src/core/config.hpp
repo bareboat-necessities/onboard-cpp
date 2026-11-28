@@ -53,9 +53,14 @@ struct Settings {
     double popup_duration = 0.06;
     KeySynthKind key_synth = KeySynthKind::Auto;
     PhysicalLayout physical_layout = PhysicalLayout::Auto;
-    bool show_click_buttons = false;  // click helpers aren't ported yet
+    bool show_click_buttons = false;
 
     // [window]
+    bool window_state_sticky = true;  // on all workspaces
+    double transparency = 0.0;        // percent, whole window
+    bool enable_inactive_transparency = false;
+    double inactive_transparency = 50.0;     // percent
+    double inactive_transparency_delay = 1.0;  // s without input
     bool force_to_top = false;
     bool window_decoration = false;
     bool transparent_background = false;
@@ -77,6 +82,9 @@ struct Settings {
 
     // [auto-show]
     bool auto_show_enabled = false;
+
+    // [preferences]
+    int current_settings_page = 0;
 
     // [snippets]
     std::map<int, Snippet> snippets;
@@ -103,6 +111,8 @@ public:
     std::vector<std::filesystem::path> layout_dirs() const;
     std::vector<std::filesystem::path> theme_dirs() const;
     std::vector<std::filesystem::path> image_dirs() const;
+    /// EmojiOne images for the emoji palette.
+    std::filesystem::path emoji_image_dir() const;
 
     /// Resolve a layout name ("Compact") or path to a file.
     std::optional<std::filesystem::path> find_layout(const std::string& name) const;

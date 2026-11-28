@@ -72,6 +72,7 @@ public:
     }
 
     const char* name() const override { return "XTest"; }
+    void reload_keymap() override { reload(); }
 
     void press_keycode(int keycode) override { send(keycode, true); }
     void release_keycode(int keycode) override { send(keycode, false); }

@@ -45,8 +45,14 @@ void on_atspi_event(AtspiEvent* event, void* data)
     else if (pid == static_cast<guint>(getpid()))
         return;
 
-    if (event->detail1)  // focus gained
-        self->on_focus_changed(is_editable(event->source));
+    if (event->detail1) {  // focus gained
+        const bool editable = is_editable(event->source);
+        self->on_focus_changed(editable);
+        if (editable)
+            self->set_focused_editable(event->source);
+    }
+    else  // focus lost; focus may move somewhere inaccessible (desktop)
+        self->on_focus_lost(event->source);
 }
 #endif
 
@@ -76,8 +82,20 @@ AutoShow::AutoShow(Application& app) : app_(app)
 #endif
 }
 
+void AutoShow::set_focused_editable(void* accessible)
+{
+#ifdef ONBOARD_HAVE_ATSPI
+    if (focused_editable_)
+        g_object_unref(focused_editable_);
+    focused_editable_ = accessible ? g_object_ref(accessible) : nullptr;
+#else
+    (void)accessible;
+#endif
+}
+
 AutoShow::~AutoShow()
 {
+    set_focused_editable(nullptr);
 #ifdef ONBOARD_HAVE_ATSPI
     if (listener_) {
         auto* listener = static_cast<AtspiEventListener*>(listener_);
@@ -87,8 +105,18 @@ AutoShow::~AutoShow()
 #endif
 }
 
+void AutoShow::on_focus_lost(void* accessible)
+{
+    // Only the focused editable losing focus matters; other widgets losing
+    // focus are followed by a focus gain elsewhere.
+    if (accessible && accessible == focused_editable_)
+        on_focus_changed(false);
+}
+
 void AutoShow::on_focus_changed(bool editable_focused)
 {
+    if (!editable_focused)
+        set_focused_editable(nullptr);
     if (editable_focused) {
         timer_.start_once(SHOW_DELAY, [this] { app_.show_keyboard_auto(); });
     }

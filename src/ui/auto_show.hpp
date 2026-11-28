@@ -24,6 +24,9 @@ public:
     /// False if AT-SPI isn't available in this build or session.
     bool is_available() const { return available_; }
     void on_focus_changed(bool editable_focused);
+    /// An accessible lost the focus (AtspiAccessible*).
+    void on_focus_lost(void* accessible);
+    void set_focused_editable(void* accessible);
 
     /// Suppress auto-hiding after the user showed the keyboard manually.
     void lock_visible(bool visible) { locked_visible_ = visible; }
@@ -34,6 +37,7 @@ private:
     bool locked_visible_ = false;
     Timer timer_;
     void* listener_ = nullptr;
+    void* focused_editable_ = nullptr;  // AtspiAccessible*, referenced
 };
 
 }  // namespace onboard

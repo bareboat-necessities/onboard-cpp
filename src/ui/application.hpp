@@ -74,11 +74,13 @@ public:
     bool use_layer_shell() const { return options_.use_layer_shell; }
     const CommandLineOptions& options() const { return options_; }
     KeyboardWindow* keyboard_window() { return window_.get(); }
+    ClickSimulator* click_simulator() const { return click_sim_.get(); }
 
 private:
     bool load_theme();
     bool load_layout();
     void sync_modifiers();
+    void init_click_simulator();
     static void on_keys_changed(GdkKeymap* keymap, gpointer self);
     static void on_state_changed(GdkKeymap* keymap, gpointer self);
 
@@ -86,6 +88,7 @@ private:
     CommandLineOptions options_;
     std::unique_ptr<GdkKeymapAdapter> keymap_;
     std::unique_ptr<VirtKey> virtkey_;
+    std::unique_ptr<ClickSimulator> click_sim_;
     std::optional<Theme> theme_;
     std::optional<ColorScheme> color_scheme_;
     std::unique_ptr<Renderer> renderer_;

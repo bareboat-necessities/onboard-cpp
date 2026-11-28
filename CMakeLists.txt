@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
 
 project(onboard-cpp
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Onboard on-screen keyboard, ported to C++"
     HOMEPAGE_URL "https://github.com/bareboat-necessities/onboard-cpp"
     LANGUAGES C CXX)
@@ -82,10 +82,13 @@ add_library(onboard-core STATIC
     src/core/geometry.cpp
     src/core/keyboard.cpp
     src/core/canonical_equivalents.cpp
+    src/core/character_palette.cpp
     src/core/layout.cpp
     src/core/layout_loader.cpp
     src/core/log.cpp
     src/core/theme.cpp
+    src/core/unicode_data.cpp
+    src/core/unicode_data_tables.cpp
     src/core/util.cpp
 )
 target_include_directories(onboard-core PUBLIC src)
@@ -109,12 +112,12 @@ add_library(onboard-platform STATIC
 target_link_libraries(onboard-platform PUBLIC onboard-core PkgConfig::GTK3)
 target_compile_options(onboard-platform PRIVATE ${WARNINGS})
 if(ONBOARD_WITH_X11)
-    target_sources(onboard-platform PRIVATE src/platform/key_synth_x11.cpp)
+    target_sources(onboard-platform PRIVATE src/platform/key_synth_x11.cpp src/platform/click_sim_x11.cpp)
     target_link_libraries(onboard-platform PUBLIC PkgConfig::X11)
     target_compile_definitions(onboard-platform PUBLIC ONBOARD_HAVE_X11=1)
 endif()
 if(ONBOARD_WITH_UINPUT)
-    target_sources(onboard-platform PRIVATE src/platform/key_synth_uinput.cpp)
+    target_sources(onboard-platform PRIVATE src/platform/key_synth_uinput.cpp src/platform/uinput_pointer.cpp)
     target_compile_definitions(onboard-platform PUBLIC ONBOARD_HAVE_UINPUT=1)
 endif()
 
@@ -124,6 +127,7 @@ add_executable(onboard-cpp
     src/ui/application.cpp
     src/ui/auto_show.cpp
     src/ui/autostart.cpp
+    src/ui/click_sim_overlay.cpp
     src/ui/dbus_service.cpp
     src/ui/icon_palette.cpp
     src/ui/key_popup.cpp
@@ -160,7 +164,7 @@ endif()
 
 # --- install ---------------------------------------------------------------------
 install(TARGETS onboard-cpp onboard-cpp-render RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY data/layouts data/themes DESTINATION ${ONBOARD_DATA_DIR})
+install(DIRECTORY data/layouts data/themes data/emojione data/ui DESTINATION ${ONBOARD_DATA_DIR})
 install(FILES data/onboard-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 # Template for the "start at login" option; copy it to /etc/xdg/autostart
 # (as onboard-cpp.desktop) to start the keyboard for every user.

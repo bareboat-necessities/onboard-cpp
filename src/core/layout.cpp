@@ -489,6 +489,8 @@ void LayoutBox::do_fit_inside_canvas(const Rect& canvas_border_rect)
 
 void LayoutPanel::update_log_rect()
 {
+    if (fixed_log_rect)
+        return;
     const bool any_visible =
         std::any_of(items().begin(), items().end(), [](const auto& item) { return item->visible; });
     context.log_rect = any_visible ? calc_bounds(*this, compact) : Rect{};

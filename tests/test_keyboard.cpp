@@ -7,6 +7,7 @@
 #include "core/layout_loader.hpp"
 #include "core/log.hpp"
 #include "test.hpp"
+#include "core/character_palette.hpp"
 #include "core/us_keymap.hpp"
 
 #include <filesystem>
@@ -244,4 +245,58 @@ TEST(long_press_offers_alternatives)
     CHECK_EQ(view.chars.front(), std::string("é"));
     CHECK_EQ(f.events(), std::string(""));  // no 'e' typed
     f.keyboard.deregister_view(&view);
+}
+
+TEST(cancelled_single_stroke_key_is_released)
+{
+    // e.g. a touch cancel on BackSpace: the press went out on key down and
+    // must be released even though the key action is cancelled
+    Fixture f;
+    Key* bksp = f.key("BKSP");
+    CHECK(bksp != nullptr);
+    f.keyboard.key_down(bksp, nullptr, {});
+    f.keyboard.key_up(bksp, nullptr, {}, false);
+    CHECK_EQ(f.events(), std::string("+22 -22"));
+}
+
+TEST(character_palettes)
+{
+    Fixture f;
+    // Compact has an emoji and a symbol palette on its utils layer
+    Key* utils = f.key("layer2");  // utils layer, opens on the emoji page
+    CHECK(utils != nullptr);
+    f.keyboard.key_down(utils, nullptr, {});
+    f.keyboard.key_up(utils, nullptr, {});
+    f.keyboard.layout()->fit_inside_canvas({0, 0, 1000, 300});
+    f.keyboard.on_layout_fitted();
+
+    std::vector<Key*> headers, chars;
+    for (Key* k : f.keyboard.layout()->item().keys()) {
+        if (k->id.starts_with("_palette_header") && k->is_path_visible())
+            headers.push_back(k);
+        if (k->id.starts_with("_palette_character") && k->is_path_visible())
+            chars.push_back(k);
+    }
+    CHECK_EQ(headers.size(), 9u);  // emoji categories
+    CHECK(!chars.empty());
+    CHECK(chars.size() < 200);  // only the visible part exists
+    CHECK(headers.front()->active);
+
+    // a category key scrolls the grid; the header follows
+    CharacterPalette* palette = f.keyboard.palette_for_header_key(headers[3]);
+    CHECK(palette != nullptr);
+    f.keyboard.key_down(headers[3], nullptr, {});
+    f.keyboard.key_up(headers[3], nullptr, {});
+    CHECK(headers[3]->active);
+    CHECK(!headers.front()->active);
+
+    // tapping a character types it (as a string: emoji aren't in keymaps)
+    Key* ch = nullptr;
+    for (Key* k : f.keyboard.layout()->item().keys())
+        if (k->id.starts_with("_palette_character") && k->is_path_visible() && !k->canvas_border_rect().is_empty())
+            ch = k;
+    CHECK(ch != nullptr);
+    f.keyboard.key_down(ch, nullptr, {});
+    f.keyboard.key_up(ch, nullptr, {});
+    CHECK(!f.events().empty());
 }

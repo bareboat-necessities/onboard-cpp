@@ -231,6 +231,11 @@ public:
 
     bool compact = false;
     PanelClass panel_class = PanelClass::Normal;
+    /// Keep the logical rect instead of deriving it from the children
+    /// (scrolled panels, whose content extends beyond them).
+    bool fixed_log_rect = false;
+    /// Separator lines drawn over the panel, canvas coordinates.
+    std::vector<Rect> separators;
 
     // DrawingItem
     std::string theme_id;
@@ -245,7 +250,8 @@ public:
 struct KeyRenderCache {
     struct Surface {
         std::shared_ptr<void> surface;
-        Rect rect;
+        Rect rect;     // canvas rect when rendered
+        Point origin;  // the key's canvas border rect position then
     };
     struct Image {
         std::shared_ptr<void> surface;  // A8/ARGB32 cairo image surface
@@ -294,6 +300,7 @@ public:
     bool locked = false;
     bool scanned = false;
     bool activated = false;  // key strokes already sent
+    bool synth_pressed = false;  // press sent to the backend, release pending
 
     // labels
     std::map<uint32_t, std::string> labels;  // modifier mask -> label
@@ -338,6 +345,12 @@ public:
     bool is_pressed_only() const { return pressed && !(active || locked || scanned); }
     bool is_active_only() const { return active && !(pressed || locked || scanned); }
     bool is_text_changing() const;
+    /// Types sent as key press/release pairs through the synthesis backend.
+    bool is_keystroke() const
+    {
+        return type && (*type == KeyType::Keycode || *type == KeyType::Keysym || *type == KeyType::KeypressName ||
+                        *type == KeyType::Char);
+    }
     bool is_return() const { return id == "RTRN" || id == "KPEN"; }
     bool is_separator() const { return id == "SPCE" || id == "TAB"; }
     std::optional<std::string> target_layer_parent_id() const;

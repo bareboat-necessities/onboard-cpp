@@ -61,6 +61,13 @@ KeyPopup::KeyPopup(Application& app, KeyboardWindow& parent)
 KeyPopup::~KeyPopup()
 {
     keyboard_.deregister_view(this);
+    // Keys of the alternatives popup die with it; the keyboard may still
+    // refer to them (unpress timers, pressed key lists).
+    if (owned_root_) {
+        keyboard_.forget_keys(owned_root_->keys());
+        if (active_key_ && active_key_->pressed)
+            active_key_ = nullptr;
+    }
     if (active_key_ && active_key_->pressed) {
         active_key_->pressed = false;
         active_key_->invalidate_key();

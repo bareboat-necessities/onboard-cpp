@@ -487,8 +487,33 @@ void Renderer::draw_tree(cairo_t* cr, LayoutRoot& layout, LayoutItem& item, cons
     for (const auto& child : item.items())
         draw_tree(cr, layout, *child, damage, lod, cached);
 
+    if (item.kind() == LayoutItem::Kind::Panel)
+        draw_separators(cr, static_cast<const LayoutPanel&>(item).separators, damage);
+
     if (item.clip_rect)
         cairo_restore(cr);
+}
+
+void Renderer::draw_separators(cairo_t* cr, const std::vector<Rect>& rects, const Rect& damage)
+{
+    // port of CharacterPalette.draw_separators()
+    if (rects.empty())
+        return;
+    const Rect& r0 = rects.front();
+    PatternPtr pat(cairo_pattern_create_linear(r0.x, r0.y, r0.x, r0.y + r0.h));
+    cairo_pattern_add_color_stop_rgba(pat.get(), 0.0, 0, 0, 0, 1);
+    cairo_pattern_add_color_stop_rgba(pat.get(), 0.5, 0.3, 0.3, 0.3, 1);
+    cairo_pattern_add_color_stop_rgba(pat.get(), 1.0, 0, 0, 0, 1);
+    cairo_set_source(cr, pat.get());
+    cairo_set_line_width(cr, 2);
+    for (const Rect& r : rects) {
+        if (!damage.intersects(r))
+            continue;
+        const double xc = r.x + r.w / 2.0;
+        cairo_move_to(cr, xc, r.y);
+        cairo_line_to(cr, xc, r.y + r.h);
+        cairo_stroke(cr);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -508,7 +533,8 @@ std::optional<KeyRenderCache::Surface> Renderer::create_key_surface(cairo_t* bas
         cairo_translate(cr.get(), -clip.x, -clip.y);
         draw_key(cr.get(), key, LOD::Full);
     }
-    return KeyRenderCache::Surface{share_surface(surface), clip};
+    const Rect border = key.canvas_border_rect();
+    return KeyRenderCache::Surface{share_surface(surface), clip, {border.x, border.y}};
 }
 
 void Renderer::draw_key_cached(cairo_t* cr, const Key& key)
@@ -524,7 +550,11 @@ void Renderer::draw_key_cached(cairo_t* cr, const Key& key)
             return;
         it = surfaces.emplace(cache_key, std::move(*entry)).first;
     }
-    cairo_set_source_surface(cr, surface_of(it->second.surface), it->second.rect.x, it->second.rect.y);
+    // Scrolled keys move: draw the cached image at the key's current spot.
+    const Rect border = key.canvas_border_rect();
+    const double dx = std::round(border.x - it->second.origin.x);
+    const double dy = std::round(border.y - it->second.origin.y);
+    cairo_set_source_surface(cr, surface_of(it->second.surface), it->second.rect.x + dx, it->second.rect.y + dy);
     cairo_paint(cr);
 }
 
@@ -1001,7 +1031,20 @@ void Renderer::draw_image(cairo_t* cr, const Key& key, LOD lod)
         cairo_translate(cr, r.x, r.y);
         if (scale != 1.0)
             cairo_scale(cr, 1.0 / scale, 1.0 / scale);
-        if (!image_rgba || key.image_style == ImageStyle::MultiColor) {
+        if (key.image_style == ImageStyle::Desaturated) {
+            // colors at 30% saturation, like Onboard's palette headers
+            cairo_surface_t* src = surface_of(image->surface);
+            cairo_push_group_with_content(cr, CAIRO_CONTENT_COLOR_ALPHA);
+            cairo_set_source_surface(cr, src, 0, 0);
+            cairo_paint(cr);
+            const auto sat = hls_to_rgb(0.0, 0.5, 0.3);
+            cairo_set_source_rgb(cr, sat[0], sat[1], sat[2]);
+            cairo_set_operator(cr, CAIRO_OPERATOR_HSL_SATURATION);
+            cairo_paint(cr);
+            cairo_pop_group_to_source(cr);
+            cairo_mask_surface(cr, src, 0, 0);
+        }
+        else if (!image_rgba || key.image_style == ImageStyle::MultiColor) {
             cairo_set_source_surface(cr, surface_of(image->surface), 0, 0);
             cairo_paint(cr);
         }

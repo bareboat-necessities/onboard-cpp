@@ -22,6 +22,7 @@ namespace onboard {
 
 class Application;
 class KeyPopup;
+class CharacterPalette;
 class TouchFeedbackPopup;
 
 /// Window frame handles for resizing (and moving).
@@ -37,6 +38,8 @@ public:
     // --- KeyboardView ---------------------------------------------------------
     void redraw(const std::vector<Key*>& keys, bool invalidate = true) override;
     void redraw_all() override;
+    void redraw_item(LayoutItem& item) override;
+    void forget_keys(const std::vector<Key*>& keys) override;
     void redraw_labels(bool invalidate) override;
     std::optional<bool> is_visible() const override;
     void set_visible(bool visible) override;
@@ -82,7 +85,12 @@ private:
         bool cancel_key_action = false;
         EventType event_type = EventType::Click;
         Timer long_press_timer;
+        CharacterPalette* palette = nullptr;  // scrolling a palette (maybe)
+        Timer palette_timer;                  // deferred key press in a palette
     };
+    static constexpr double PALETTE_PRESS_DELAY = 0.35;  // s, like Onboard
+
+    void begin_key_press(Sequence& seq, Key* key);
 
     // GTK signal handlers
     static gboolean on_draw(GtkWidget*, cairo_t* cr, gpointer self);

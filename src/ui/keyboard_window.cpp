@@ -4,6 +4,8 @@
 
 #include "keyboard_window.hpp"
 
+#include "core/character_palette.hpp"
+
 #include "application.hpp"
 #include "core/log.hpp"
 #include "key_popup.hpp"
@@ -419,6 +421,34 @@ void KeyboardWindow::redraw(const std::vector<Key*>& keys, bool invalidate)
         key_popup_->redraw(keys, invalidate);
 }
 
+void KeyboardWindow::redraw_item(LayoutItem& item)
+{
+    if (!gtk_widget_get_realized(window_))
+        return;
+    const Rect r = item.canvas_border_rect().inflate(2.0);
+    gtk_widget_queue_draw_area(window_, static_cast<int>(std::floor(r.x)), static_cast<int>(std::floor(r.y)),
+                               static_cast<int>(std::ceil(r.w)) + 1, static_cast<int>(std::ceil(r.h)) + 1);
+}
+
+void KeyboardWindow::forget_keys(const std::vector<Key*>& keys)
+{
+    const auto gone = [&](const Key* k) { return k && std::find(keys.begin(), keys.end(), k) != keys.end(); };
+    if (gone(hover_key_))
+        hover_key_ = nullptr;
+    if (gone(last_click_key_))
+        last_click_key_ = nullptr;
+    for (auto& [id, seq] : sequences_) {
+        if (gone(seq->active_key)) {
+            seq->active_key = nullptr;
+            seq->long_press_timer.stop();
+        }
+        if (gone(seq->initial_active_key))
+            seq->initial_active_key = nullptr;
+    }
+    for (Key* k : keys)
+        hide_touch_feedback(k);
+}
+
 void KeyboardWindow::redraw_all()
 {
     gtk_widget_queue_draw(window_);
@@ -492,6 +522,7 @@ void KeyboardWindow::update_layout_rect()
         rect = rect.align_rect(ra, 0.5);
     }
     layout->do_fit_inside_canvas(rect);
+    keyboard_.on_layout_fitted();  // palettes place their scrolled keys
 
     bool resized = false;
     for (auto& [key, r] : before) {
@@ -711,6 +742,38 @@ void KeyboardWindow::sequence_begin(GdkEventSequence* id, bool touch, int button
         }
     }
 
+    // Emoji/symbol palettes scroll by dragging. On a character, wait a
+    // moment whether this turns into scrolling before pressing the key.
+    if (CharacterPalette* palette = keyboard_.palette_at(p)) {
+        s->palette = palette;
+        palette->drag_begin(p);
+        if (!palette->is_drag_active()) {
+            s->palette_timer.start_once(PALETTE_PRESS_DELAY, [this, id] {
+                const auto it = sequences_.find(id);
+                if (it == sequences_.end() || !it->second->palette)
+                    return;
+                Sequence& sq = *it->second;
+                sq.palette->drag_cancel();
+                sq.palette = nullptr;
+                begin_key_press(sq, key_at(sq.point));
+            });
+        }
+        current_sequence_ = nullptr;
+        return;
+    }
+
+    begin_key_press(*s, key);
+    current_sequence_ = nullptr;
+}
+
+void KeyboardWindow::begin_key_press(Sequence& seq, Key* key)
+{
+    Sequence* s = &seq;
+    GdkEventSequence* id = seq.id;
+    const guint32 time = seq.time;
+    const bool touch = seq.is_touch;
+    const int button = seq.button;
+    current_sequence_ = s;
     s->active_key = key;
     s->initial_active_key = key;
     if (key) {
@@ -773,6 +836,21 @@ void KeyboardWindow::sequence_update(GdkEventSequence* id, Point p, Point root, 
     s.point = p;
     s.root = root;
 
+    if (s.palette) {
+        s.palette->drag_update(p);
+        if (s.palette->is_drag_active()) {
+            s.palette_timer.stop();  // scrolling, no key press
+        }
+        else if (!s.palette->is_drag_pending()) {
+            // moved vertically: not a scroll after all, press the key now
+            s.palette_timer.stop();
+            s.palette = nullptr;
+            begin_key_press(s, key_at(p));
+            current_sequence_ = nullptr;
+        }
+        return;
+    }
+
     // redirect to the long press popup for drag selection
     if (key_popup_) {
         key_popup_->redirect_sequence_update(root);
@@ -817,6 +895,20 @@ void KeyboardWindow::sequence_end(GdkEventSequence* id, Point p, Point root, gui
     seq->point = p;
     seq->root = root;
     seq->long_press_timer.stop();
+
+    if (seq->palette) {
+        seq->palette_timer.stop();
+        if (seq->palette->is_drag_active() || cancel) {
+            seq->palette->drag_end();  // keeps coasting
+            return;
+        }
+        // a quick tap on a character: press it now, released below
+        seq->palette->drag_cancel();
+        seq->palette = nullptr;
+        begin_key_press(*seq, key_at(p));
+        current_sequence_ = nullptr;
+        seq->long_press_timer.stop();
+    }
 
     // end of a drag selection into the long press popup
     if (key_popup_ && key_popup_->got_motion()) {

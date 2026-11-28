@@ -13,6 +13,7 @@
 #include "timer.hpp"
 
 #include <array>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -91,6 +92,10 @@ public:
 
     virtual void redraw(const std::vector<Key*>& keys, bool invalidate = true) = 0;
     virtual void redraw_all() = 0;
+    /// Redraw the area of a layout item (e.g. a scrolled panel).
+    virtual void redraw_item(LayoutItem& /*item*/) { redraw_all(); }
+    /// These keys are about to be destroyed: drop all references.
+    virtual void forget_keys(const std::vector<Key*>& /*keys*/) {}
     /// Reconfigure labels for the current modifiers and redraw changes.
     virtual void redraw_labels(bool invalidate) = 0;
     virtual std::optional<bool> is_visible() const { return std::nullopt; }
@@ -113,6 +118,7 @@ public:
 };
 
 class ButtonController;
+class CharacterPalette;
 
 class Keyboard {
 public:
@@ -190,7 +196,17 @@ public:
     void commit_ui_updates();
     void redraw(const std::vector<Key*>& keys, bool invalidate = true);
     void redraw_all();
+    void redraw_item(LayoutItem& item);
     void redraw_labels(bool invalidate = true);
+
+    // --- character palettes ---------------------------------------------------
+    /// Where the emojione images are; emoji fall back to fonts without them.
+    std::filesystem::path emoji_image_dir;
+    /// The palette whose scrolled grid is at canvas point p, if any.
+    CharacterPalette* palette_at(Point p) const;
+    CharacterPalette* palette_for_header_key(const Key* key) const;
+    /// The views refit the layout: palettes reposition their keys.
+    void on_layout_fitted();
 
     /// Is Onboard currently or was it just recently sending text?
     bool is_typing() const;
@@ -272,6 +288,8 @@ private:
     bool layer_locked_ = false;
     Key* last_alt_key_ = nullptr;
     ClickSimulator* click_sim_ = nullptr;
+    // after layout_: destroyed first, they refer to its panels
+    std::vector<std::unique_ptr<CharacterPalette>> palettes_;
     bool alt_locked_ = false;
 
     std::vector<Key*> pressed_keys_;

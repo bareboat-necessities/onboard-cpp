@@ -80,6 +80,7 @@ bool Application::init()
 
     keyboard_ = std::make_unique<Keyboard>(settings());
     keyboard_->set_virtkey(virtkey_.get());
+    keyboard_->emoji_image_dir = config_.emoji_image_dir();
 
     window_ = std::make_unique<KeyboardWindow>(*this);
     if (!load_layout())

@@ -4,6 +4,8 @@
 
 #include "keyboard.hpp"
 
+#include "character_palette.hpp"
+
 #include "canonical_equivalents.hpp"
 #include "log.hpp"
 #include "util.hpp"
@@ -256,6 +258,17 @@ private:
     ClickType type_;
 };
 
+/// Category keys of the emoji and symbol palettes.
+class BCPaletteHeader final : public ButtonController {
+public:
+    using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        if (CharacterPalette* p = keyboard_.palette_for_header_key(&key_))
+            p->scroll_to_category(static_cast<int>(std::get<long long>(key_.code)));
+    }
+};
+
 class BCInsensitive final : public ButtonController {
 public:
     using ButtonController::ButtonController;
@@ -268,7 +281,11 @@ public:
 
 Keyboard::Keyboard(Settings& settings) : settings_(settings) {}
 
-Keyboard::~Keyboard() { reset(); }
+Keyboard::~Keyboard()
+{
+    reset();
+    palettes_.clear();  // before the rest of the keyboard state goes away
+}
 
 int Keyboard::mod_index(uint32_t bit)
 {
@@ -324,6 +341,7 @@ void Keyboard::reset()
 void Keyboard::set_layout(std::unique_ptr<LayoutRoot> layout, const ColorScheme* color_scheme)
 {
     reset();
+    palettes_.clear();  // they refer to the old layout
     layout_.reset();
     layout_ = std::move(layout);
     color_scheme_ = color_scheme;
@@ -332,6 +350,21 @@ void Keyboard::set_layout(std::unique_ptr<LayoutRoot> layout, const ColorScheme*
 
 void Keyboard::on_layout_loaded()
 {
+    palettes_.clear();
+    layout_->item().for_each([&](LayoutItem& item) {
+        if (item.kind() != LayoutItem::Kind::Panel)
+            return;
+        auto& panel = static_cast<LayoutPanel&>(item);
+        if (panel.panel_class != PanelClass::EmojiPalette && panel.panel_class != PanelClass::SymbolPalette)
+            return;
+        if (!panel.items().empty() && panel.find_id("_character_grid"))
+            return;  // already built (shared panel)
+        auto palette = std::make_unique<CharacterPalette>(*this, panel, emoji_image_dir);
+        if (palette->build())
+            palettes_.push_back(std::move(palette));
+    });
+    layout_->invalidate_caches();
+
     // Labels decide key actions (e.g. delayed strokes for letters), so
     // configure them now rather than waiting for the first draw.
     for (Key* key : layout_->item().global_keys())
@@ -366,6 +399,8 @@ void Keyboard::init_button_controllers()
             bc = std::make_unique<BCQuit>(*this, *key);
         else if (id == "showclick")
             bc = std::make_unique<BCShowClick>(*this, *key);
+        else if (id.starts_with("_palette_header"))
+            bc = std::make_unique<BCPaletteHeader>(*this, *key);
         else if (id == "singleclick")
             bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Single);
         else if (id == "middleclick")
@@ -460,6 +495,33 @@ void Keyboard::redraw(const std::vector<Key*>& keys, bool invalidate)
 void Keyboard::redraw_all()
 {
     for_each_view([&](KeyboardView& v) { v.redraw_all(); });
+}
+
+void Keyboard::redraw_item(LayoutItem& item)
+{
+    for_each_view([&](KeyboardView& v) { v.redraw_item(item); });
+}
+
+CharacterPalette* Keyboard::palette_at(Point p) const
+{
+    for (const auto& palette : palettes_)
+        if (palette->grid_contains(p))
+            return palette.get();
+    return nullptr;
+}
+
+CharacterPalette* Keyboard::palette_for_header_key(const Key* key) const
+{
+    for (const auto& palette : palettes_)
+        if (palette->owns_header_key(key))
+            return palette.get();
+    return nullptr;
+}
+
+void Keyboard::on_layout_fitted()
+{
+    for (const auto& palette : palettes_)
+        palette->on_layout_fitted();
 }
 
 void Keyboard::redraw_labels(bool invalidate)
@@ -1342,6 +1404,9 @@ void Keyboard::set_click_simulator(ClickSimulator* cs)
 
 void Keyboard::forget_keys(const std::vector<Key*>& keys)
 {
+    if (keys.empty())
+        return;
+    for_each_view([&](KeyboardView& v) { v.forget_keys(keys); });
     for (Key* key : keys) {
         if (key->synth_pressed)
             send_key_release(*key, nullptr, KeyEvent{});

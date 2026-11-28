@@ -82,10 +82,13 @@ add_library(onboard-core STATIC
     src/core/geometry.cpp
     src/core/keyboard.cpp
     src/core/canonical_equivalents.cpp
+    src/core/character_palette.cpp
     src/core/layout.cpp
     src/core/layout_loader.cpp
     src/core/log.cpp
     src/core/theme.cpp
+    src/core/unicode_data.cpp
+    src/core/unicode_data_tables.cpp
     src/core/util.cpp
 )
 target_include_directories(onboard-core PUBLIC src)
@@ -161,7 +164,7 @@ endif()
 
 # --- install ---------------------------------------------------------------------
 install(TARGETS onboard-cpp onboard-cpp-render RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY data/layouts data/themes DESTINATION ${ONBOARD_DATA_DIR})
+install(DIRECTORY data/layouts data/themes data/emojione DESTINATION ${ONBOARD_DATA_DIR})
 install(FILES data/onboard-cpp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 # Template for the "start at login" option; copy it to /etc/xdg/autostart
 # (as onboard-cpp.desktop) to start the keyboard for every user.

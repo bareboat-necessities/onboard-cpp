@@ -231,6 +231,11 @@ public:
 
     bool compact = false;
     PanelClass panel_class = PanelClass::Normal;
+    /// Keep the logical rect instead of deriving it from the children
+    /// (scrolled panels, whose content extends beyond them).
+    bool fixed_log_rect = false;
+    /// Separator lines drawn over the panel, canvas coordinates.
+    std::vector<Rect> separators;
 
     // DrawingItem
     std::string theme_id;
@@ -245,7 +250,8 @@ public:
 struct KeyRenderCache {
     struct Surface {
         std::shared_ptr<void> surface;
-        Rect rect;
+        Rect rect;     // canvas rect when rendered
+        Point origin;  // the key's canvas border rect position then
     };
     struct Image {
         std::shared_ptr<void> surface;  // A8/ARGB32 cairo image surface

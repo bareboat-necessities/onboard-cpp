@@ -108,9 +108,11 @@ std::vector<fs::path> Config::layout_dirs() const { return {user_dir() / "layout
 
 std::vector<fs::path> Config::theme_dirs() const { return {user_dir() / "themes", data_dir_ / "themes"}; }
 
+fs::path Config::emoji_image_dir() const { return data_dir_ / "emojione" / "svg"; }
+
 std::vector<fs::path> Config::image_dirs() const
 {
-    return {user_dir() / "layouts" / "images", data_dir_ / "layouts" / "images"};
+    return {user_dir() / "layouts" / "images", data_dir_ / "layouts" / "images", emoji_image_dir()};
 }
 
 void Config::load()

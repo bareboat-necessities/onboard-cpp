@@ -103,6 +103,8 @@ public:
     std::vector<std::filesystem::path> layout_dirs() const;
     std::vector<std::filesystem::path> theme_dirs() const;
     std::vector<std::filesystem::path> image_dirs() const;
+    /// EmojiOne images for the emoji palette.
+    std::filesystem::path emoji_image_dir() const;
 
     /// Resolve a layout name ("Compact") or path to a file.
     std::optional<std::filesystem::path> find_layout(const std::string& name) const;

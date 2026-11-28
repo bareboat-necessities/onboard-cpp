@@ -14,6 +14,8 @@ onboard-cpp --list-layouts | grep -q '^Compact'
 onboard-cpp --list-themes | grep -q '^Nightshade'
 test -f /usr/lib/udev/rules.d/72-onboard-cpp-uinput.rules
 test -f /usr/share/applications/onboard-cpp.desktop
+test -f /usr/share/onboard-cpp/ui/settings.ui
+test -f /usr/share/onboard-cpp/emojione/svg/1f600.svg
 onboard-cpp-render -l Compact -t Nightshade -s 900x300 -o /tmp/compact.png
 test -s /tmp/compact.png
 for layout in Small Phone Full-Keyboard Whiteboard; do

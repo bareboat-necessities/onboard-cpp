@@ -1053,6 +1053,14 @@ GdkPoint KeyboardWindow::window_origin() const
     return {current_rect_.x, current_rect_.y};
 }
 
+std::optional<GdkRectangle> KeyboardWindow::visible_root_rect() const
+{
+    if (!visible_ || !gtk_widget_get_mapped(window_))
+        return std::nullopt;
+    const GdkPoint o = window_origin();
+    return GdkRectangle{o.x, o.y, gtk_widget_get_allocated_width(window_), gtk_widget_get_allocated_height(window_)};
+}
+
 Point KeyboardWindow::to_root(double x, double y, double x_root, double y_root) const
 {
     if (!layer_shell_)

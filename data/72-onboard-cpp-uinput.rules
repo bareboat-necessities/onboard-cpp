@@ -17,7 +17,8 @@
 #    exists before the uinput module is loaded on demand.
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
 
-# 2) Hand the virtual keyboard's event device to the seat, so the compositor
-#    (running as the user) can read the keys back.
-SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Onboard-cpp on-screen keyboard", \
+# 2) Hand the virtual devices' event nodes to the seat, so the compositor
+#    (running as the user) can read them: the keyboard, and the absolute
+#    pointer used by the click helpers ("Onboard-cpp virtual pointer").
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Onboard-cpp *", \
     ENV{ID_SEAT}="seat0", TAG+="uaccess"

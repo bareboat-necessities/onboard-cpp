@@ -13,6 +13,7 @@
 #include "timer.hpp"
 
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -50,6 +51,28 @@ public:
     virtual void unlock_mod(uint32_t mod_mask) = 0;
     /// The system keyboard layout changed: refresh cached keymaps.
     virtual void reload_keymap() {}
+};
+
+/// Converts the next primary click elsewhere on screen into a secondary,
+/// middle, double or drag click (Onboard's click helpers).
+enum class ClickType { Single, Double, Drag };
+
+class ClickSimulator {
+public:
+    static constexpr int PRIMARY_BUTTON = 1;
+    static constexpr int MIDDLE_BUTTON = 2;
+    static constexpr int SECONDARY_BUTTON = 3;
+
+    virtual ~ClickSimulator() = default;
+    virtual const char* name() const = 0;
+    virtual bool supports(int button, ClickType type) const = 0;
+    /// Map the next primary click; PRIMARY_BUTTON/Single cancels.
+    virtual void map_primary_click(int button, ClickType type) = 0;
+    virtual int button() const = 0;
+    virtual ClickType click_type() const = 0;
+
+    /// Called when a mapped click was performed or the mapping timed out.
+    std::function<void()> on_done;
 };
 
 /// Input event details passed along with key presses.
@@ -103,6 +126,11 @@ public:
     // --- setup ----------------------------------------------------------------
     void set_virtkey(VirtKey* vk) { vk_ = vk; }
     VirtKey* virtkey() const { return vk_; }
+    /// Settings changed from the keyboard itself (e.g. the click column
+    /// toggle); lets the application persist them.
+    std::function<void()> on_settings_changed;
+    void set_click_simulator(ClickSimulator* cs);
+    ClickSimulator* click_simulator() const { return click_sim_; }
     void register_view(KeyboardView* view);
     void deregister_view(KeyboardView* view);
     KeyboardView* main_view() const { return views_.empty() ? nullptr : views_.front(); }
@@ -243,6 +271,7 @@ private:
     std::vector<std::pair<LayerId, LayerId>> active_layer_ids_;  // parent -> active, ordered
     bool layer_locked_ = false;
     Key* last_alt_key_ = nullptr;
+    ClickSimulator* click_sim_ = nullptr;
     bool alt_locked_ = false;
 
     std::vector<Key*> pressed_keys_;

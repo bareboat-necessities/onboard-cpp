@@ -187,23 +187,73 @@ public:
     }
 };
 
-/// Click helpers need a click simulator, which isn't ported: keep them and
-/// their toggle button hidden.
+/// Toggles the column of click helpers. Hidden when no click simulator is
+/// available for the session.
 class BCShowClick final : public ButtonController {
 public:
     using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        Settings& s = keyboard_.settings();
+        s.show_click_buttons = !s.show_click_buttons;
+        // Hiding the column cancels a pending click mapping.
+        if (!s.show_click_buttons)
+            if (ClickSimulator* cs = keyboard_.click_simulator())
+                cs->map_primary_click(ClickSimulator::PRIMARY_BUTTON, ClickType::Single);
+        keyboard_.invalidate_context_ui();
+        if (keyboard_.on_settings_changed)
+            keyboard_.on_settings_changed();
+    }
     void update() override
     {
-        set_visible(false);
+        const bool allowed = keyboard_.click_simulator() != nullptr;
+        set_visible(allowed);
+        const bool show = allowed && keyboard_.settings().show_click_buttons;
         if (LayoutRoot* layout = keyboard_.layout()) {
             layout->item().for_each([&](LayoutItem& item) {
                 if (item.group == "click")
-                    layout->set_item_visible(item, false);
+                    layout->set_item_visible(item, show);
                 else if (item.group == "noclick")
-                    layout->set_item_visible(item, true);
+                    layout->set_item_visible(item, !show);
             });
         }
     }
+};
+
+/// Click type buttons: the next click elsewhere becomes a secondary,
+/// middle, double or drag click.
+class BCClick final : public ButtonController {
+public:
+    BCClick(Keyboard& kb, Key& key, int button, ClickType type)
+        : ButtonController(kb, key), button_(button), type_(type)
+    {
+    }
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        ClickSimulator* cs = keyboard_.click_simulator();
+        if (!cs)
+            return;
+        if (is_active())  // stop mapping, back to single primary clicks
+            cs->map_primary_click(ClickSimulator::PRIMARY_BUTTON, ClickType::Single);
+        else
+            cs->map_primary_click(button_, type_);
+        keyboard_.invalidate_context_ui();
+    }
+    void update() override
+    {
+        ClickSimulator* cs = keyboard_.click_simulator();
+        set_active(is_active());
+        set_sensitive(cs && cs->supports(button_, type_));
+    }
+
+private:
+    bool is_active() const
+    {
+        const ClickSimulator* cs = keyboard_.click_simulator();
+        return cs && cs->button() == button_ && cs->click_type() == type_;
+    }
+    int button_;
+    ClickType type_;
 };
 
 class BCInsensitive final : public ButtonController {
@@ -316,8 +366,18 @@ void Keyboard::init_button_controllers()
             bc = std::make_unique<BCQuit>(*this, *key);
         else if (id == "showclick")
             bc = std::make_unique<BCShowClick>(*this, *key);
+        else if (id == "singleclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Single);
+        else if (id == "middleclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::MIDDLE_BUTTON, ClickType::Single);
+        else if (id == "secondaryclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::SECONDARY_BUTTON, ClickType::Single);
+        else if (id == "doubleclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Double);
+        else if (id == "dragclick")
+            bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Drag);
         else if (key->is_click_type_key() || id == "hoverclick")
-            bc = std::make_unique<BCInsensitive>(*this, *key);
+            bc = std::make_unique<BCInsensitive>(*this, *key);  // hover click needs mousetweaks
         if (bc)
             controllers_[key] = std::move(bc);
     }
@@ -1261,6 +1321,23 @@ void Keyboard::release_locked_sticky_keys(bool release_all)
         }
     }
     redraw_labels(false);
+}
+
+void Keyboard::set_click_simulator(ClickSimulator* cs)
+{
+    if (click_sim_)
+        click_sim_->on_done = nullptr;
+    click_sim_ = cs;
+    if (cs) {
+        cs->on_done = [this] {
+            // like CSFloatingSlave: latched modifiers applied to the click
+            release_latched_sticky_keys();
+            invalidate_context_ui();
+            commit_ui_updates();
+        };
+    }
+    invalidate_context_ui();
+    commit_ui_updates();
 }
 
 void Keyboard::forget_keys(const std::vector<Key*>& keys)

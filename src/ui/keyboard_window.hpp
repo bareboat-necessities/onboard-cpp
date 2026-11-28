@@ -62,6 +62,8 @@ public:
     void close_key_popup_later(double delay);
     /// Canvas rect of a key in root window coordinates.
     GdkPoint window_origin() const;
+    /// The window's rectangle in root coordinates while it's shown.
+    std::optional<GdkRectangle> visible_root_rect() const;
     Point to_root(double x, double y, double x_root, double y_root) const;
     GdkRectangle key_root_rect(const Key& key) const;
     bool supports_alpha() const { return supports_alpha_; }

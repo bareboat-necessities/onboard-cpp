@@ -109,12 +109,12 @@ add_library(onboard-platform STATIC
 target_link_libraries(onboard-platform PUBLIC onboard-core PkgConfig::GTK3)
 target_compile_options(onboard-platform PRIVATE ${WARNINGS})
 if(ONBOARD_WITH_X11)
-    target_sources(onboard-platform PRIVATE src/platform/key_synth_x11.cpp)
+    target_sources(onboard-platform PRIVATE src/platform/key_synth_x11.cpp src/platform/click_sim_x11.cpp)
     target_link_libraries(onboard-platform PUBLIC PkgConfig::X11)
     target_compile_definitions(onboard-platform PUBLIC ONBOARD_HAVE_X11=1)
 endif()
 if(ONBOARD_WITH_UINPUT)
-    target_sources(onboard-platform PRIVATE src/platform/key_synth_uinput.cpp)
+    target_sources(onboard-platform PRIVATE src/platform/key_synth_uinput.cpp src/platform/uinput_pointer.cpp)
     target_compile_definitions(onboard-platform PUBLIC ONBOARD_HAVE_UINPUT=1)
 endif()
 
@@ -124,6 +124,7 @@ add_executable(onboard-cpp
     src/ui/application.cpp
     src/ui/auto_show.cpp
     src/ui/autostart.cpp
+    src/ui/click_sim_overlay.cpp
     src/ui/dbus_service.cpp
     src/ui/icon_palette.cpp
     src/ui/key_popup.cpp

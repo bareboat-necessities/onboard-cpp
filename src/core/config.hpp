@@ -53,7 +53,7 @@ struct Settings {
     double popup_duration = 0.06;
     KeySynthKind key_synth = KeySynthKind::Auto;
     PhysicalLayout physical_layout = PhysicalLayout::Auto;
-    bool show_click_buttons = false;  // click helpers aren't ported yet
+    bool show_click_buttons = false;
 
     // [window]
     bool force_to_top = false;

@@ -27,6 +27,8 @@ Depends: ${misc:Depends},
          ${shlibs:Depends},
 Recommends: at-spi2-core,
             fonts-dejavu-core | fonts-noto-core | fonts-liberation2,
+            hunspell,
+            hunspell-en-us | hunspell-dictionary,
             librsvg2-common,
             libcanberra0,
             udev,
@@ -37,8 +39,10 @@ Description: on-screen keyboard for touch screens (C++ port of Onboard)
  light enough for single-board computers such as the Raspberry Pi.
  .
  Features include sticky modifiers, layers, long-press accent popups,
- multi-touch, docking, a floating show/hide icon, auto-show on text focus and
- an Onboard-compatible D-Bus interface. It works on X11 (XTest) and on
+ multi-touch, docking, a floating show/hide icon, auto-show on text focus,
+ word suggestions with learning and spelling correction, scanning for switch
+ access, hover click, a status icon and an Onboard-compatible D-Bus
+ interface. It works on X11 (XTest) and on
  Wayland compositors with layer-shell support such as labwc, wayfire and
  sway (typing through uinput).
  .

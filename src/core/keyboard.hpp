@@ -10,6 +10,8 @@
 
 #include "config.hpp"
 #include "layout.hpp"
+#include "scanner.hpp"
+#include "word_suggestions.hpp"
 #include "timer.hpp"
 
 #include <array>
@@ -77,6 +79,9 @@ public:
     /// The keyboard modifier state changed (e.g. a modifier was latched for
     /// the mapped click).
     virtual void modifiers_changed() {}
+    /// A primary click at the pointer, subject to the mapping (hover click).
+    /// False if the backend can't click wherever the pointer is.
+    virtual bool click_primary() { return false; }
 
     /// Called when a mapped click was performed or the mapping timed out.
     std::function<void()> on_done;
@@ -119,6 +124,14 @@ public:
     virtual void show_touch_feedback(Key& /*key*/) {}
     virtual void hide_touch_feedback(Key* /*key*/) {}
     virtual void show_settings() {}
+    /// Menu of word prediction languages at the language key; on_select
+    /// gets "" for the system default language.
+    virtual void show_language_menu(Key& /*key*/, const std::vector<std::string>& /*languages*/,
+                                    const std::vector<std::string>& /*recent*/, const std::string& /*active*/,
+                                    std::function<void(const std::string&)> /*on_select*/,
+                                    std::function<void()> /*on_closed*/)
+    {
+    }
     virtual void edit_snippet(int /*snippet_id*/) {}
     virtual void quit() {}
 };
@@ -143,6 +156,10 @@ public:
     std::function<void()> on_settings_changed;
     /// Play the key press sound (audio feedback).
     std::function<void()> on_key_sound;
+    /// Hover click was turned on or off with its key.
+    std::function<void()> on_hover_click_toggled;
+    /// Hover click works everywhere (X11), not only on the keyboard.
+    bool hover_click_global = false;
     void set_click_simulator(ClickSimulator* cs);
     ClickSimulator* click_simulator() const { return click_sim_; }
     void register_view(KeyboardView* view);
@@ -173,6 +190,20 @@ public:
 
     /// Type a string, e.g. a snippet or a character from a popup.
     void insert_string(const std::string& text);
+    /// Type a string without telling the word suggestions (their own text).
+    void type_string(const std::string& text);
+    /// Press and release a keysym, e.g. BackSpace.
+    void send_keysym(uint32_t keysym);
+    /// Run f with the modifiers of the keyboard released, so text comes out
+    /// as is (Onboard's suppress_modifiers()).
+    void suppress_modifiers(const std::function<void()>& f);
+    /// Latch Shift for the next character (auto-capitalization).
+    void request_capitalization();
+    WordSuggestions& word_suggestions() { return *word_suggestions_; }
+    /// The scanner, if scanning is enabled.
+    Scanner* scanner() const { return scanner_.get(); }
+    /// Enable/disable scanning and apply its settings.
+    void apply_scanner_settings();
     void insert_snippet_or_edit(int snippet_id, KeyboardView* view);
 
     // --- modifiers --------------------------------------------------------------------
@@ -322,6 +353,8 @@ private:
     std::optional<bool> visibility_requested_;
 
     std::map<const Key*, std::unique_ptr<ButtonController>> controllers_;
+    std::unique_ptr<WordSuggestions> word_suggestions_;
+    std::unique_ptr<Scanner> scanner_;  // last: refers to keys, goes first
 
     friend class ButtonController;
     friend class BCLayer;
@@ -339,6 +372,8 @@ public:
     virtual void update() {}
     /// Can't cancel an already started press without consequences?
     virtual bool is_activated_on_press() const { return false; }
+    /// Activated by resting the pointer on it (to turn hover click on).
+    virtual bool can_dwell() const { return false; }
 
     Key& key() { return key_; }
 

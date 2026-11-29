@@ -42,6 +42,11 @@ Copyright: 2016, Francesco Fumanti <francesco.fumanti@gmx.net>
            2006-2007, Chris Jones <chris.e.jones@gmail.com>
 License: GPL-3+
 
+Files: data/models/*
+Copyright: 2013, 2014, 2016, marmuta <marmvta@gmail.com>
+           2011, 2012, Francesco Fumanti <francesco.fumanti@gmx.net>
+License: GPL-3+
+
 Files: data/sounds/*
 Copyright: 2013, Gerd Kohlberger <lowfi@chello.at>
 License: GPL-3+

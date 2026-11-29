@@ -86,6 +86,50 @@ struct Settings {
     // [auto-show]
     bool auto_show_enabled = false;
 
+    // [typing-assistance]
+    std::string active_language;  // "" = system default
+    std::vector<std::string> recent_languages;
+    std::string spell_check_backend = "hunspell";  // or "aspell"
+    bool auto_capitalization = false;
+    bool auto_correction = false;
+
+    // [word-suggestions]
+    bool word_suggestions_enabled = false;
+    bool spelling_suggestions_enabled = true;
+    bool auto_learn = true;
+    bool learn_known_only_when_paused = false;  // learning-behavior-paused: nothing / known-only
+    bool punctuation_assistance = true;
+    bool accent_insensitive = true;
+    int max_word_choices = 5;
+    std::vector<std::string> wordlist_buttons{"previous-predictions", "next-predictions", "language", "hide"};
+
+    // [main] status icon
+    bool show_status_icon = true;
+    std::string status_icon_provider = "auto";        // auto, GtkStatusIcon, AppIndicator
+    std::string status_icon_left_click_action = "menu";  // menu, toggle
+
+    // [scanner]
+    bool scanner_enabled = false;
+    std::string scanner_mode = "Autoscan";  // Autoscan, Overscan, Stepscan, Directed
+    double scanner_interval = 1.2;
+    double scanner_interval_fast = 0.05;
+    int scanner_cycles = 2;
+    int scanner_backtrack = 5;
+    bool scanner_user_scan = false;
+    bool scanner_alternate = false;
+    std::string scanner_device_name = "Default";
+    bool scanner_device_detach = false;
+    std::map<int, int> scanner_device_key_map;                // keycode -> scanner action
+    std::map<int, int> scanner_device_button_map{{1, 0}, {3, 5}};  // button -> scanner action
+    bool scanner_feedback_flash = true;
+
+    // [universal-access]
+    bool hover_click_enabled = false;
+    double hover_click_delay = 1.2;        // s, as mousetweaks' dwell-time
+    int hover_click_motion_threshold = 10;  // px, as mousetweaks' dwell-threshold
+    bool hide_click_type_window = true;
+    bool enable_click_type_window_on_exit = true;
+
     // [preferences]
     int current_settings_page = 0;
 

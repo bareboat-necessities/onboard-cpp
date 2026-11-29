@@ -10,6 +10,8 @@
 #   at:X,Y           tap at screen coordinates
 #   drag:X1,Y1,X2,Y2 press, hold (long press), move, release
 #   swipe:X1,Y1,X2,Y2 press, move right away, release
+#   move:X,Y         move the pointer (hover click)
+#   sh:COMMAND       run a shell command, e.g. a D-Bus call
 #   shot:FILE        screenshot of the root window (ImageMagick 'import')
 #   sleep:SECONDS
 #   cmd:ARGS         run a second onboard-cpp with ARGS (e.g. cmd:--toggle)
@@ -36,7 +38,11 @@ Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
 XVFB=$!
 sleep 1
 export XDG_CONFIG_HOME=$OUT/config XDG_DATA_HOME=$OUT/data
-rm -rf "$XDG_CONFIG_HOME"
+rm -rf "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+if [ -n "${E2E_CONFIG:-}" ]; then  # e.g. E2E_CONFIG='[word-suggestions]\nenabled=true'
+    mkdir -p "$XDG_CONFIG_HOME/onboard-cpp"
+    printf '%b\n' "$E2E_CONFIG" > "$XDG_CONFIG_HOME/onboard-cpp/onboard-cpp.conf"
+fi
 "$OUT/xtarget" > "$OUT/typed.txt" &
 XT=$!
 sleep 0.5
@@ -80,6 +86,8 @@ for k in "$@"; do
     at:*) "$OUT/xclick" $(echo "${k#at:}" | tr , " "); sleep 0.2 ;;
     drag:*) "$OUT/xclick" drag $(echo "${k#drag:}" | tr , " "); sleep 0.2 ;;
     swipe:*) "$OUT/xclick" swipe $(echo "${k#swipe:}" | tr , " "); sleep 0.2 ;;
+    move:*) "$OUT/xclick" move $(echo "${k#move:}" | tr , " "); sleep 0.1 ;;
+    sh:*) eval "${k#sh:}" 2>&1 | sed 's/^/SH: /' ;;  # $OB is the keyboard's pid
     *) click "$k" ;;
     esac
 done

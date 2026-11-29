@@ -533,6 +533,12 @@ void KeyboardWindow::forget_keys(const std::vector<Key*>& keys)
     const auto gone = [&](const Key* k) { return k && std::find(keys.begin(), keys.end(), k) != keys.end(); };
     if (gone(hover_key_))
         hover_key_ = nullptr;
+    if (gone(dwell_key_)) {
+        dwell_key_ = nullptr;
+        dwell_timer_.stop();
+    }
+    if (gone(last_dwelled_key_))
+        last_dwelled_key_ = nullptr;
     if (gone(last_click_key_))
         last_click_key_ = nullptr;
     for (auto& [id, seq] : sequences_) {
@@ -579,6 +585,10 @@ void KeyboardWindow::on_layout_loaded()
     close_key_popup();
     renderer_.invalidate_shadow_quality();
     hover_key_ = nullptr;
+    // forget_keys() dropped the old keys already; don't redraw them here
+    dwell_timer_.stop();
+    dwell_key_ = nullptr;
+    last_dwelled_key_ = nullptr;
     last_click_key_ = nullptr;
     sequences_.clear();
     update_layout_rect();
@@ -676,6 +686,8 @@ gboolean KeyboardWindow::on_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
     }
     if (self->touch_handles_active_)
         self->draw_touch_handles(cr);
+    if (self->dwell_key_)
+        self->draw_dwell_progress(cr);
     if (self->dump_keys_pending_ && std::getenv("ONBOARD_CPP_DUMP_KEYS")) {
         // test hook: print the screen position of every visible key, again
         // after each change of the visible layout (latest lines win)
@@ -684,8 +696,12 @@ gboolean KeyboardWindow::on_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
             if (!key->is_path_visible())
                 continue;
             const GdkRectangle r = self->key_root_rect(*key);
-            std::printf("KEY %s %d %d %d %d\n", key->theme_id.c_str(), r.x + r.width / 2, r.y + r.height / 2,
-                        r.width, r.height);
+            const std::string& name = key->is_word_suggestion() ? key->id : key->theme_id;
+            std::printf("KEY %s %d %d %d %d", name.c_str(), r.x + r.width / 2, r.y + r.height / 2, r.width,
+                        r.height);
+            if (key->is_word_suggestion())
+                std::printf(" %s", key->label.c_str());
+            std::printf("\n");
         }
         std::fflush(stdout);
     }
@@ -829,6 +845,7 @@ gboolean KeyboardWindow::on_leave(GtkWidget*, GdkEventCrossing*, gpointer data)
     if (self->drag_handle_ == Handle::Nothing)
         self->set_cursor_for(Handle::Nothing);
     self->update_hover(nullptr);
+    self->update_dwell(nullptr);
     return FALSE;
 }
 
@@ -847,6 +864,7 @@ Key* KeyboardWindow::key_at(Point p) const
 void KeyboardWindow::sequence_begin(GdkEventSequence* id, bool touch, int button, Point p, Point root, guint32 time)
 {
     close_key_popup();
+    stop_dwell();  // a press interrupts dwelling
 
     auto seq = std::make_unique<Sequence>();
     seq->id = id;
@@ -883,6 +901,16 @@ void KeyboardWindow::sequence_begin(GdkEventSequence* id, bool touch, int button
             current_sequence_ = nullptr;
             return;
         }
+    }
+
+    // While scanning, the keyboard is a big switch (device "Default").
+    // With a switch device, clicks don't press keys either (as Onboard).
+    if (Scanner* scanner = keyboard_.scanner()) {
+        s->scanner_switch = true;
+        if (app_.settings().scanner_device_name == "Default")
+            scanner->handle_button(touch ? 1 : button, true);
+        current_sequence_ = nullptr;
+        return;
     }
 
     // Emoji/symbol palettes scroll by dragging. On a character, wait a
@@ -967,6 +995,7 @@ void KeyboardWindow::sequence_update(GdkEventSequence* id, Point p, Point root, 
             if (drag_handle_ == Handle::Nothing) {
                 Key* key = key_at(p);
                 update_hover(key);
+                update_dwell(key);
                 set_cursor_for(key ? Handle::Nothing : hit_test_frame(p));
             }
         }
@@ -978,6 +1007,9 @@ void KeyboardWindow::sequence_update(GdkEventSequence* id, Point p, Point root, 
     Sequence& s = *it->second;
     s.point = p;
     s.root = root;
+
+    if (s.scanner_switch)
+        return;  // the scanner got the press, it gets the release; no drag selection
 
     if (s.palette) {
         s.palette->drag_update(p);
@@ -1040,6 +1072,12 @@ void KeyboardWindow::sequence_end(GdkEventSequence* id, Point p, Point root, gui
     seq->root = root;
     seq->long_press_timer.stop();
 
+    if (seq->scanner_switch) {
+        if (Scanner* scanner = keyboard_.scanner(); scanner && app_.settings().scanner_device_name == "Default")
+            scanner->handle_button(seq->is_touch ? 1 : seq->button, false);
+        return;
+    }
+
     if (seq->palette) {
         seq->palette_timer.stop();
         if (seq->palette->is_drag_active() || cancel) {
@@ -1068,6 +1106,74 @@ void KeyboardWindow::sequence_end(GdkEventSequence* id, Point p, Point root, gui
 
     if (drag_handle_ != Handle::Nothing && sequences_.empty())
         end_drag();
+}
+
+void KeyboardWindow::update_dwell(Key* key)
+{
+    if (dwell_key_ && dwell_key_ != key)
+        stop_dwell();
+    if (last_dwelled_key_ && last_dwelled_key_ != key)
+        last_dwelled_key_ = nullptr;  // left the key: it may dwell again
+    if (!key || dwell_key_ || key == last_dwelled_key_ || !key->sensitive || keyboard_.scanner() ||
+        !sequences_.empty())
+        return;
+    const Settings& s = app_.settings();
+    const ButtonController* bc = keyboard_.button_controller(key);
+    double delay = 0.0;
+    if (s.hover_click_enabled && !keyboard_.hover_click_global)
+        delay = s.hover_click_delay;  // Wayland: hover click on the keyboard itself
+    else if (bc && bc->can_dwell() && !(s.hover_click_enabled && keyboard_.hover_click_global))
+        delay = DWELL_ACTIVATION_DELAY;  // e.g. turn hover click on
+    if (delay <= 0.0)
+        return;
+    dwell_key_ = key;
+    dwell_start_ = static_cast<double>(g_get_monotonic_time()) / 1e6;
+    dwell_delay_ = std::max(0.2, delay);
+    dwell_timer_.start(0.05, [this] {
+        Key* k = dwell_key_;
+        if (!k)
+            return false;
+        redraw({k}, false);
+        const double t = static_cast<double>(g_get_monotonic_time()) / 1e6;
+        if (t - dwell_start_ < dwell_delay_)
+            return true;
+        stop_dwell();
+        last_dwelled_key_ = k;
+        const KeyEvent ev{0, EventType::Dwell, false};
+        keyboard_.key_down(k, this, ev);
+        keyboard_.key_up(k, this, ev);
+        return false;
+    });
+}
+
+void KeyboardWindow::stop_dwell()
+{
+    if (!dwell_key_)
+        return;
+    Key* k = dwell_key_;
+    dwell_key_ = nullptr;
+    dwell_timer_.stop();
+    redraw({k}, false);
+}
+
+void KeyboardWindow::draw_dwell_progress(cairo_t* cr)
+{
+    using std::numbers::pi;
+    const Rect r = dwell_key_->canvas_rect();
+    const double t = static_cast<double>(g_get_monotonic_time()) / 1e6;
+    const double k = std::clamp((t - dwell_start_) / dwell_delay_, 0.0, 1.0);
+    const double xc = r.x + r.w / 2, yc = r.y + r.h / 2;
+    const double radius = std::min(r.w, r.h) / 2.0 * 0.8;
+    Rgba c = dwell_key_->get_color("dwell-progress");
+    if (c.a <= 0.0)
+        c = Rgba{1.0, 0.0, 0.0, 0.75};
+    cairo_save(cr);
+    cairo_move_to(cr, xc, yc);
+    cairo_arc(cr, xc, yc, radius, -pi / 2, -pi / 2 + k * 2 * pi);
+    cairo_close_path(cr);
+    cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a);
+    cairo_fill(cr);
+    cairo_restore(cr);
 }
 
 void KeyboardWindow::update_hover(Key* key)
@@ -1536,6 +1642,76 @@ void KeyboardWindow::show_popup_alternative_chars(Key& key, const std::vector<st
     key_popup_ = KeyPopup::create_for_alternatives(app_, *this, key, chars);
     if (key_popup_)
         key_popup_->show_at(key_root_rect(key));
+}
+
+void KeyboardWindow::show_language_menu(Key& key, const std::vector<std::string>& languages,
+                                        const std::vector<std::string>& recent, const std::string& active,
+                                        std::function<void(const std::string&)> on_select,
+                                        std::function<void()> on_closed)
+{
+    struct MenuData {
+        std::function<void(const std::string&)> on_select;
+        std::function<void()> on_closed;
+    };
+    auto* data = new MenuData{std::move(on_select), std::move(on_closed)};
+    GtkWidget* menu = gtk_menu_new();
+    auto add_item = [&](GtkWidget* shell, const std::string& label, const std::string& lang_id, bool checked) {
+        GtkWidget* item = gtk_check_menu_item_new_with_label(label.c_str());
+        gtk_check_menu_item_set_draw_as_radio(GTK_CHECK_MENU_ITEM(item), TRUE);
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), checked);
+        g_object_set_data_full(G_OBJECT(item), "lang-id", g_strdup(lang_id.c_str()), g_free);
+        g_signal_connect(item, "activate", G_CALLBACK(+[](GtkMenuItem* mi, gpointer d) {
+                             auto* md = static_cast<MenuData*>(d);
+                             const char* id = static_cast<const char*>(g_object_get_data(G_OBJECT(mi), "lang-id"));
+                             if (md->on_select)
+                                 md->on_select(id ? id : "");
+                         }),
+                         data);
+        gtk_menu_shell_append(GTK_MENU_SHELL(shell), item);
+    };
+    // recently used languages first, all of them in a submenu (as Onboard)
+    std::vector<std::string> top;
+    for (const std::string& lang : recent)
+        if (std::find(languages.begin(), languages.end(), lang) != languages.end() &&
+            std::find(top.begin(), top.end(), lang) == top.end())
+            top.push_back(lang);
+    if (!active.empty() && std::find(top.begin(), top.end(), active) == top.end())
+        top.insert(top.begin(), active);
+    for (const std::string& lang : top)
+        add_item(menu, language_display_name(lang), lang, lang == active);
+    if (!top.empty())
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    GtkWidget* other = gtk_menu_item_new_with_label(g_dgettext("onboard", "Other Languages"));
+    GtkWidget* submenu = gtk_menu_new();
+    for (const std::string& lang : languages)
+        add_item(submenu, language_display_name(lang), lang, lang == active);
+    gtk_menu_item_set_submenu(GTK_MENU_ITEM(other), submenu);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), other);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    add_item(menu,
+             std::string(g_dgettext("onboard", "System Default")) + " (" +
+                 language_display_name(system_default_language()) + ")",
+             "", active.empty());
+    gtk_widget_show_all(menu);
+    g_signal_connect(menu, "deactivate", G_CALLBACK(+[](GtkMenuShell* m, gpointer d) {
+                         auto* md = static_cast<MenuData*>(d);
+                         if (md->on_closed)
+                             md->on_closed();
+                         // the activate signal comes after deactivate: free later
+                         g_idle_add(+[](gpointer w) {
+                             gtk_widget_destroy(GTK_WIDGET(w));
+                             return G_SOURCE_REMOVE;
+                         }, m);
+                     }),
+                     data);
+    g_signal_connect_swapped(menu, "destroy", G_CALLBACK(+[](gpointer d) { delete static_cast<MenuData*>(d); }),
+                             data);
+    gtk_menu_attach_to_widget(GTK_MENU(menu), window_, nullptr);
+    const Rect r = key.canvas_border_rect();
+    const GdkRectangle rect{static_cast<int>(r.x), static_cast<int>(r.y), static_cast<int>(r.w),
+                            static_cast<int>(r.h)};
+    gtk_menu_popup_at_rect(GTK_MENU(menu), gtk_widget_get_window(window_), &rect, GDK_GRAVITY_NORTH_WEST,
+                           GDK_GRAVITY_SOUTH_WEST, nullptr);
 }
 
 void KeyboardWindow::show_touch_feedback(Key& key)

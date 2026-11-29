@@ -65,6 +65,15 @@ public:
         });
     }
 
+    bool click_primary() override
+    {
+        // through the server like a real click, so a mapping applies
+        XTestFakeButtonEvent(dpy_, PRIMARY_BUTTON, True, CurrentTime);
+        XTestFakeButtonEvent(dpy_, PRIMARY_BUTTON, False, CurrentTime);
+        XFlush(dpy_);
+        return true;
+    }
+
     void modifiers_changed() override
     {
         // The passive grab matches one modifier combination: follow the

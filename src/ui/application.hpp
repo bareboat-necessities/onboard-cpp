@@ -16,6 +16,7 @@
 
 #include <gtk/gtk.h>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -28,6 +29,10 @@ class DBusService;
 class AutoShow;
 class SettingsDialog;
 class Sound;
+class PipeSpellChecker;
+class SwitchDevice;
+class HoverClick;
+class StatusIcon;
 
 struct CommandLineOptions {
     std::string layout;
@@ -76,12 +81,22 @@ public:
     const CommandLineOptions& options() const { return options_; }
     KeyboardWindow* keyboard_window() { return window_.get(); }
     ClickSimulator* click_simulator() const { return click_sim_.get(); }
+    /// The scanner dialog learning a switch: gets the next switch press
+    /// (X button number or keycode) instead of the scanner.
+    std::function<void(int detail, bool is_button)> switch_capture;
+    /// The open switch device for scanning, if any.
+    const SwitchDevice* switch_device() const { return switch_device_.get(); }
 
 private:
     bool load_theme();
     bool load_layout();
     void sync_modifiers();
     void init_click_simulator();
+    void update_typing_assistance();
+    void update_scanner();
+    void update_switch_device();
+    void update_hover_click();
+    void update_status_icon();
     static void on_keys_changed(GdkKeymap* keymap, gpointer self);
     static void on_state_changed(GdkKeymap* keymap, gpointer self);
 
@@ -100,6 +115,14 @@ private:
     std::unique_ptr<DBusService> dbus_;
     std::unique_ptr<AutoShow> auto_show_;
     std::unique_ptr<SettingsDialog> settings_dialog_;
+    std::unique_ptr<TextContext> text_context_;
+    std::unique_ptr<PipeSpellChecker> spell_checker_;
+    std::unique_ptr<SwitchDevice> switch_device_;
+    std::unique_ptr<HoverClick> hover_click_;
+    std::unique_ptr<StatusIcon> status_icon_;
+    std::string status_icon_provider_;
+    std::string switch_device_key_;  // id + detach of the wanted device
+    Timer switch_retry_timer_;       // until the switch device is there
     Timer reload_timer_;
     Timer save_timer_;
     gulong keys_changed_id_ = 0;

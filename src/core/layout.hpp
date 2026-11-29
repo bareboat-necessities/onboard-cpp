@@ -309,6 +309,7 @@ public:
     uint32_t mod_mask = 0;
     int font_size = 1;          // Pango units
     bool ignore_group = false;  // take out of the size group
+    bool fixed_font = false;    // font_size set by its creator (word suggestions)
     std::map<ImageSlot, std::string> image_filenames;
     ImageStyle image_style = ImageStyle::SingleColor;
     double label_x_align = DEFAULT_LABEL_X_ALIGN;

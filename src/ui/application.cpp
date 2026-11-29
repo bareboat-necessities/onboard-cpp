@@ -10,12 +10,17 @@
 #include "core/log.hpp"
 #include "core/util.hpp"
 #include "dbus_service.hpp"
+#include "hover_click.hpp"
 #include "icon_palette.hpp"
 #include "keyboard_window.hpp"
 #include "platform/click_sim.hpp"
 #include "platform/key_synth.hpp"
+#include "platform/switch_device.hpp"
 #include "settings_dialog.hpp"
 #include "sound.hpp"
+#include "spell_checker.hpp"
+#include "status_icon.hpp"
+#include "text_context_atspi.hpp"
 
 namespace onboard {
 
@@ -51,7 +56,14 @@ Application::~Application()
     if (keyboard_) {
         keyboard_->set_click_simulator(nullptr);
         keyboard_->reset();
+        keyboard_->word_suggestions().set_text_context(nullptr);
+        keyboard_->word_suggestions().set_spell_checker(nullptr);
     }
+    text_context_.reset();
+    spell_checker_.reset();
+    switch_device_.reset();
+    hover_click_.reset();
+    status_icon_.reset();
     click_sim_.reset();
     settings_dialog_.reset();
     auto_show_.reset();
@@ -82,6 +94,12 @@ bool Application::init()
     keyboard_ = std::make_unique<Keyboard>(settings());
     keyboard_->set_virtkey(virtkey_.get());
     keyboard_->emoji_image_dir = config_.emoji_image_dir();
+    WordSuggestions& ws = keyboard_->word_suggestions();
+    ws.set_model_dirs(config_.data_dir() / "models", config_.user_dir() / "models",
+                      std::filesystem::path(g_get_user_data_dir()) / "onboard" / "models");
+    ws.text_extents = [this](const std::string& text) { return renderer_->text_base_extents(text); };
+    update_typing_assistance();
+    update_scanner();
 
     window_ = std::make_unique<KeyboardWindow>(*this);
     if (!load_layout())
@@ -93,12 +111,16 @@ bool Application::init()
     sync_modifiers();
 
     init_click_simulator();
+    keyboard_->hover_click_global = HoverClick::is_global_available(*this);
+    keyboard_->on_hover_click_toggled = [this] { update_hover_click(); };
+    update_hover_click();
     keyboard_->on_settings_changed = [this] { save_config_delayed(); };
     sound_ = std::make_unique<Sound>(config_.data_dir() / "sounds" / "onboard-key-feedback.oga");
     keyboard_->on_key_sound = [this] { sound_->play_key_feedback(); };
 
     icon_palette_ = std::make_unique<IconPalette>(*this);
     dbus_ = std::make_unique<DBusService>(*this);
+    update_status_icon();
     if (settings().auto_show_enabled)
         auto_show_ = std::make_unique<AutoShow>(*this);
 
@@ -285,7 +307,112 @@ void Application::apply_settings()
     else if (!s.auto_show_enabled)
         auto_show_.reset();
 
+    update_typing_assistance();
+    update_scanner();
+    update_hover_click();
+    update_status_icon();
     save_config_delayed();
+}
+
+void Application::update_status_icon()
+{
+    const Settings& s = settings();
+    if (!s.show_status_icon) {
+        status_icon_.reset();
+        status_icon_provider_.clear();
+        return;
+    }
+    if (status_icon_ && status_icon_provider_ == s.status_icon_provider)
+        return;
+    status_icon_.reset();
+    status_icon_ = create_status_icon(*this, s.status_icon_provider);
+    status_icon_provider_ = s.status_icon_provider;
+}
+
+void Application::update_hover_click()
+{
+    const bool on = settings().hover_click_enabled && keyboard_->hover_click_global;
+    if (on && !hover_click_)
+        hover_click_ = std::make_unique<HoverClick>(*this);
+    else if (!on)
+        hover_click_.reset();
+}
+
+void Application::update_scanner()
+{
+    keyboard_->apply_scanner_settings();
+    update_switch_device();
+}
+
+void Application::update_switch_device()
+{
+    const Settings& s = settings();
+    const bool want_device = s.scanner_enabled && s.scanner_device_name != "Default";
+    const std::string key = want_device ? s.scanner_device_name + (s.scanner_device_detach ? ":detach" : "") : "";
+    if (key == switch_device_key_ && (!want_device || (switch_device_ && switch_device_->is_connected())))
+        return;
+    switch_device_.reset();
+    switch_device_key_ = key;
+    if (!want_device) {
+        switch_retry_timer_.stop();
+        return;
+    }
+    const bool retrying = switch_retry_timer_.is_running();
+    switch_device_ = SwitchDevice::open(s.scanner_device_name, s.scanner_device_detach,
+                                        [this](int detail, bool pressed, bool is_button) {
+                                            if (switch_capture) {
+                                                if (pressed)
+                                                    switch_capture(detail, is_button);
+                                                return;
+                                            }
+                                            if (Scanner* sc = keyboard_->scanner()) {
+                                                if (is_button)
+                                                    sc->handle_button(detail, pressed);
+                                                else
+                                                    sc->handle_key(detail, pressed);
+                                            }
+                                        },
+                                        retrying);
+    if (switch_device_)
+        switch_device_->on_gone = [this] { update_switch_device(); };  // unplugged: wait for it
+    // Not plugged in (yet), unplugged, or another program grabbed it: look
+    // again now and then.
+    if (!switch_device_ && !switch_retry_timer_.is_running())
+        switch_retry_timer_.start(3.0, [this] {
+            update_switch_device();
+            return !switch_device_ && !switch_device_key_.empty();
+        });
+}
+
+void Application::update_typing_assistance()
+{
+    const Settings& s = settings();
+    WordSuggestions& ws = keyboard_->word_suggestions();
+    const bool enabled = s.word_suggestions_enabled;
+
+    // AT-SPI text context: listening to all text changes costs, only on demand
+    if (enabled && !text_context_) {
+        text_context_ = create_atspi_text_context();
+        if (!text_context_)
+            OB_INFO(LOG, "AT-SPI unavailable: word suggestions follow what is typed with the keyboard");
+    }
+    else if (!enabled && text_context_) {
+        ws.set_text_context(nullptr);
+        text_context_.reset();
+    }
+    ws.set_text_context(text_context_.get());
+
+    const bool spelling = enabled && (s.spelling_suggestions_enabled || s.auto_correction || s.auto_capitalization);
+    if (spelling && (!spell_checker_ || spell_checker_->backend() != s.spell_check_backend)) {
+        ws.set_spell_checker(nullptr);
+        spell_checker_ = std::make_unique<PipeSpellChecker>(s.spell_check_backend);
+    }
+    else if (!spelling && spell_checker_) {
+        ws.set_spell_checker(nullptr);
+        spell_checker_.reset();
+    }
+    ws.set_spell_checker(spell_checker_.get());
+    ws.apply_settings();
 }
 
 void Application::save_config_delayed()
@@ -341,6 +468,8 @@ void Application::on_keyboard_visibility_changed(bool visible)
         icon_palette_->set_visible(!visible && settings().icon_palette_enabled);
     if (dbus_)
         dbus_->emit_visible_changed(visible);
+    if (status_icon_)
+        status_icon_->update();
 }
 
 void Application::show_settings()

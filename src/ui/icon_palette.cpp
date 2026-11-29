@@ -8,6 +8,7 @@
 #include "render/drawing.hpp"
 #include "window_utils.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace onboard {

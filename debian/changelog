@@ -1,3 +1,19 @@
+onboard-cpp (0.4.0) unstable; urgency=medium
+
+  * Word suggestions: Onboard's language models (29 languages), completion
+    and prediction, learning into a user model (Onboard's user models are
+    imported), spelling suggestions, auto-correction and
+    auto-capitalization with hunspell or aspell, punctuation assistance,
+    language menu, pause learning.
+  * Scanning: automatic, critical overscan, step and directed scan, with
+    the pointer or an evdev switch device, and the scanner settings dialog.
+  * Hover click without mousetweaks: anywhere on X11, on the keyboard on
+    Wayland; dwelling on the hover click key turns it on.
+  * Status icon: StatusNotifierItem with dbusmenu, GtkStatusIcon on X11.
+  * Theme editor: key colors per state and font attributes.
+
+ -- Bareboat Necessities <bareboat-necessities@users.noreply.github.com>  Sun, 29 Nov 2026 03:00:00 +0000
+
 onboard-cpp (0.3.0) unstable; urgency=medium
 
   * Start at Onboard's default size; ignore implausible saved sizes.

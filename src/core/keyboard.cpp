@@ -206,6 +206,7 @@ public:
         if (keyboard_.on_settings_changed)
             keyboard_.on_settings_changed();
     }
+    bool can_dwell() const override { return !keyboard_.settings().hover_click_enabled; }
     void update() override
     {
         const bool allowed = keyboard_.click_simulator() != nullptr;
@@ -269,6 +270,122 @@ public:
     }
 };
 
+class BCPreviousPredictions final : public ButtonController {
+public:
+    using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        keyboard_.word_suggestions().goto_previous_predictions();
+        keyboard_.invalidate_context_ui();
+    }
+    void update() override { set_sensitive(keyboard_.word_suggestions().can_goto_previous_predictions()); }
+};
+
+class BCNextPredictions final : public ButtonController {
+public:
+    using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        keyboard_.word_suggestions().goto_next_predictions();
+        keyboard_.invalidate_context_ui();
+    }
+    void update() override { set_sensitive(keyboard_.word_suggestions().can_goto_next_predictions()); }
+};
+
+class BCExpandCorrections final : public ButtonController {
+public:
+    using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        WordSuggestions& ws = keyboard_.word_suggestions();
+        ws.expand_corrections(!ws.corrections_expanded());
+        keyboard_.invalidate_context_ui();
+    }
+};
+
+class BCPauseLearning final : public ButtonController {
+public:
+    using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent& ev) override
+    {
+        const auto [active, locked] = keyboard_.step_sticky_key_state(key_, key_.active, key_.locked, ev);
+        keyboard_.word_suggestions().set_pause_learning(active ? (locked ? 2 : 1) : 0);
+        update();
+    }
+    void update() override
+    {
+        const int v = keyboard_.word_suggestions().pause_learning();
+        set_active(v >= 1);
+        set_locked(v == 2);
+    }
+};
+
+class BCLanguage final : public ButtonController {
+public:
+    using ButtonController::ButtonController;
+    void release(KeyboardView* view, const KeyEvent&) override
+    {
+        KeyboardView* v = view ? view : keyboard_.main_view();
+        if (!v || now_seconds() - menu_closed_ < 0.5)
+            return;  // the click that closed the menu
+        set_active(true);
+        WordSuggestions& ws = keyboard_.word_suggestions();
+        // The menu may outlive this controller (layout reloaded meanwhile).
+        Keyboard* kb = &keyboard_;
+        std::weak_ptr<int> alive = alive_;
+        v->show_language_menu(
+            key_, ws.languages(), keyboard_.settings().recent_languages, keyboard_.settings().active_language,
+            [kb](const std::string& lang) { kb->word_suggestions().set_language(lang); },
+            [this, alive] {
+                if (alive.expired())
+                    return;
+                set_active(false);
+                menu_closed_ = now_seconds();
+            });
+    }
+    void update() override
+    {
+        const std::string lang = keyboard_.word_suggestions().language();
+        std::string label = language_code(lang);
+        if (!label.empty())
+            label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+        if (key_.label != label) {
+            key_.set_labels({{0u, label}});
+            key_.configure_label(0);
+            key_.invalidate_label_extents();
+            key_.invalidate_key();
+            key_.tooltip = language_display_name(lang);
+            keyboard_.invalidate_canvas();
+        }
+    }
+
+private:
+    double menu_closed_ = 0.0;
+    std::shared_ptr<int> alive_ = std::make_shared<int>(0);  // expires with the controller
+};
+
+/// Hover click: clicks by resting the pointer (Onboard used mousetweaks).
+class BCHoverClick final : public ButtonController {
+public:
+    using ButtonController::ButtonController;
+    void release(KeyboardView*, const KeyEvent&) override
+    {
+        Settings& s = keyboard_.settings();
+        s.hover_click_enabled = !s.hover_click_enabled;
+        if (keyboard_.on_hover_click_toggled)
+            keyboard_.on_hover_click_toggled();
+        if (keyboard_.on_settings_changed)
+            keyboard_.on_settings_changed();
+        keyboard_.invalidate_context_ui();
+    }
+    void update() override
+    {
+        set_sensitive(true);
+        set_locked(keyboard_.settings().hover_click_enabled);  // locked color: better visible
+    }
+    bool can_dwell() const override { return !keyboard_.settings().hover_click_enabled; }
+};
+
 class BCInsensitive final : public ButtonController {
 public:
     using ButtonController::ButtonController;
@@ -279,7 +396,10 @@ public:
 // Keyboard
 // ===========================================================================
 
-Keyboard::Keyboard(Settings& settings) : settings_(settings) {}
+Keyboard::Keyboard(Settings& settings)
+    : settings_(settings), word_suggestions_(std::make_unique<WordSuggestions>(*this))
+{
+}
 
 Keyboard::~Keyboard()
 {
@@ -341,7 +461,11 @@ void Keyboard::reset()
 void Keyboard::set_layout(std::unique_ptr<LayoutRoot> layout, const ColorScheme* color_scheme)
 {
     reset();
+    if (scanner_)
+        scanner_->forget_keys();
     palettes_.clear();  // they refer to the old layout
+    if (layout_)        // views drop their references before the keys go
+        forget_keys(layout_->item().keys());
     layout_.reset();
     layout_ = std::move(layout);
     color_scheme_ = color_scheme;
@@ -351,6 +475,7 @@ void Keyboard::set_layout(std::unique_ptr<LayoutRoot> layout, const ColorScheme*
 void Keyboard::on_layout_loaded()
 {
     palettes_.clear();
+    word_suggestions_->on_layout_loaded();  // shows/hides the word list items
     layout_->item().for_each([&](LayoutItem& item) {
         if (item.kind() != LayoutItem::Kind::Panel)
             return;
@@ -399,6 +524,16 @@ void Keyboard::init_button_controllers()
             bc = std::make_unique<BCQuit>(*this, *key);
         else if (id == "showclick")
             bc = std::make_unique<BCShowClick>(*this, *key);
+        else if (id == "previous-predictions")
+            bc = std::make_unique<BCPreviousPredictions>(*this, *key);
+        else if (id == "next-predictions")
+            bc = std::make_unique<BCNextPredictions>(*this, *key);
+        else if (id == "expand-corrections")
+            bc = std::make_unique<BCExpandCorrections>(*this, *key);
+        else if (id == "pause-learning")
+            bc = std::make_unique<BCPauseLearning>(*this, *key);
+        else if (id == "language")
+            bc = std::make_unique<BCLanguage>(*this, *key);
         else if (id.starts_with("_palette_header"))
             bc = std::make_unique<BCPaletteHeader>(*this, *key);
         else if (id == "singleclick")
@@ -411,8 +546,10 @@ void Keyboard::init_button_controllers()
             bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Double);
         else if (id == "dragclick")
             bc = std::make_unique<BCClick>(*this, *key, ClickSimulator::PRIMARY_BUTTON, ClickType::Drag);
-        else if (key->is_click_type_key() || id == "hoverclick")
-            bc = std::make_unique<BCInsensitive>(*this, *key);  // hover click needs mousetweaks
+        else if (id == "hoverclick")
+            bc = std::make_unique<BCHoverClick>(*this, *key);
+        else if (key->is_click_type_key())
+            bc = std::make_unique<BCInsensitive>(*this, *key);
         if (bc)
             controllers_[key] = std::move(bc);
     }
@@ -522,6 +659,9 @@ void Keyboard::on_layout_fitted()
 {
     for (const auto& palette : palettes_)
         palette->on_layout_fitted();
+    word_suggestions_->on_layout_fitted();
+    if (scanner_)
+        scanner_->update_layer();  // the keys moved: chunk them again
 }
 
 void Keyboard::redraw_labels(bool invalidate)
@@ -532,6 +672,8 @@ void Keyboard::redraw_labels(bool invalidate)
 void Keyboard::commit_ui_updates()
 {
     unsigned mask = invalidated_ui_;
+    if (mask & UIMask::SUGGESTIONS)
+        word_suggestions_->update_suggestions_ui();  // before the controllers: scroll buttons
     if (mask & UIMask::CONTROLLERS) {
         for (auto& [key, controller] : controllers_)
             controller->update();
@@ -542,6 +684,8 @@ void Keyboard::commit_ui_updates()
     if (mask & UIMask::LAYOUT)
         for_each_view([&](KeyboardView& v) { v.update_layout(); });
     for_each_view([&](KeyboardView& v) { v.apply_ui_updates(mask); });
+    if (scanner_ && (mask & (UIMask::LAYERS | UIMask::LAYOUT | UIMask::SIZE)))
+        scanner_->update_layer();
     if (mask & UIMask::REDRAW)
         redraw_all();
     invalidated_ui_ = 0;
@@ -709,6 +853,7 @@ void Keyboard::key_up(Key* key, KeyboardView* view, const KeyEvent& ev, bool act
             if (!key->activated)
                 do_key_down_action(*key, view, ev);
             do_key_up_action(*key, view, ev);
+            word_suggestions_->on_after_key_release(*key);
             if (key->type == KeyType::Button)
                 invalidate_context_ui();
         }
@@ -878,7 +1023,8 @@ void Keyboard::send_key_up(Key& key, KeyboardView* view, const KeyEvent& ev)
         maybe_send_alt_press_for_key(key, view, ev);
         maybe_lock_temporary_modifiers_for_key(key);
         if (key.type == KeyType::Char) {
-            insert_string(std::get<std::string>(key.code));
+            word_suggestions_->on_before_key_press(key);
+            type_string(std::get<std::string>(key.code));
         }
         else {
             send_key_press(key, view, ev);
@@ -917,8 +1063,11 @@ void Keyboard::send_key_press(Key& key, KeyboardView* view, const KeyEvent& ev)
     }
     // Multi-character strings are typed on release; everything else of
     // these types is pressed now and needs a matching release.
-    if (key.is_keystroke())
+    if (key.is_keystroke()) {
         key.synth_pressed = *key.type != KeyType::Char || utf8_length(std::get<std::string>(key.code)) == 1;
+        if (key.synth_pressed)
+            word_suggestions_->on_before_key_press(key);
+    }
     switch (*key.type) {
     case KeyType::Keycode:
         press_keycode(static_cast<int>(std::get<long long>(key.code)));
@@ -983,6 +1132,10 @@ void Keyboard::send_key_release(Key& key, KeyboardView* view, const KeyEvent& ev
     }
     case KeyType::Script:
         OB_WARN(LOG, "script keys aren't supported: ", std::get<std::string>(key.code));
+        break;
+    case KeyType::Word:
+    case KeyType::Correction:
+        word_suggestions_->insert_choice(key);
         break;
     default:
         break;
@@ -1456,7 +1609,11 @@ void Keyboard::ignore_capslock()
     }
 }
 
-void Keyboard::on_outside_click() { release_latched_sticky_keys(); }
+void Keyboard::on_outside_click()
+{
+    release_latched_sticky_keys();
+    word_suggestions_->on_outside_click();
+}
 
 // --- feedback ---------------------------------------------------------------------------
 
@@ -1553,7 +1710,55 @@ void Keyboard::unlock_mod(uint32_t mask)
         vk_->unlock_mod(mask);
 }
 
+void Keyboard::apply_scanner_settings()
+{
+    if (settings_.scanner_enabled) {
+        if (!scanner_)
+            scanner_ = std::make_unique<Scanner>(*this);
+        else
+            scanner_->apply_settings();
+    }
+    else {
+        scanner_.reset();
+    }
+}
+
 void Keyboard::insert_string(const std::string& text)
+{
+    word_suggestions_->on_text_inserted(text);
+    type_string(text);
+}
+
+void Keyboard::send_keysym(uint32_t keysym)
+{
+    press_keysym(keysym);
+    release_keysym(keysym);
+}
+
+void Keyboard::suppress_modifiers(const std::function<void()>& f)
+{
+    const uint32_t mask = mod_mask() & (Mod::SHIFT | Mod::CAPS | Mod::CTRL | Mod::ALT | Mod::SUPER | Mod::ALTGR);
+    if (mask && vk_)
+        vk_->unlock_mod(mask);
+    f();
+    if (mask && vk_)
+        vk_->lock_mod(mask);
+}
+
+void Keyboard::request_capitalization()
+{
+    if (mod_mask() & Mod::SHIFT)
+        return;
+    for (const char* id : {"LFSH", "RTSH"})
+        if (Key* shift = find_key(id)) {
+            KeyEvent ev;
+            key_down(shift, nullptr, ev);
+            key_up(shift, nullptr, ev);
+            return;
+        }
+}
+
+void Keyboard::type_string(const std::string& text)
 {
     std::string s = text;
     for (size_t p = 0; (p = s.find("\\n", p)) != std::string::npos;)

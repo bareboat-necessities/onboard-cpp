@@ -74,6 +74,42 @@ jobs:
           grep -q 'text=\[😀\]' <<<"$out"
           grep -q 'text=\[β\]' <<<"$out"
 
+      - name: End-to-end word suggestions
+        run: |
+          out=$(E2E_CONFIG='[word-suggestions]\nenabled=true' BUILD_DIR=build tests/e2e/run.sh \
+                sleep:1.5 AD05 AC06 sleep:0.4 prediction0 sleep:0.4 AB09 sleep:0.4 mem)
+          echo "$out"
+          echo "--- onboard.log"; cat build/e2e/onboard.log
+          grep '^KEY prediction' build/e2e/keys.txt | tail -5
+          grep -q '^KEY prediction0 .* the$' build/e2e/keys.txt   # "th" -> "the" first
+          grep -q 'text=\[e\]' <<<"$out"                          # the remainder of "the"
+          grep -q 'keysym=0xff08' <<<"$out"                        # "the ." -> "the. "
+          grep -q 'text=\[\.\]' <<<"$out"
+          rss=$(grep -o 'VmRSS: [0-9]*' <<<"$out" | awk '{print $2}')
+          echo "RSS with the English model: ${rss} kB"
+          test "$rss" -lt 70000
+
+      - name: End-to-end scanning, hover click and status icon
+        run: |
+          # step scan with one switch mapped to "activate": group, row, key
+          out=$(E2E_CONFIG='[scanner]\nenabled=true\nmode=Stepscan\nfeedback-flash=false\ndevice-button-map=1:5;' \
+                BUILD_DIR=build tests/e2e/run.sh sleep:1 AC05 sleep:0.3 AC05 sleep:0.3 AC05 sleep:0.5)
+          echo "$out"
+          grep -q 'keysym=0x60 ' <<<"$out"                         # grave, the first key
+          # hover click: resting the pointer clicks
+          out=$(E2E_CONFIG='[universal-access]\nhover-click-enabled=true\nhover-click-delay=0.6' \
+                BUILD_DIR=build tests/e2e/run.sh sleep:1 move:100,50 sleep:1.5)
+          echo "$out"
+          grep -q 'BUTTON press button=1 at 100,50' <<<"$out"
+          # status icon over D-Bus: menu item "Hide Onboard" hides the keyboard
+          out=$(E2E_CONFIG='[main]\nstatus-icon-provider=AppIndicator' BUILD_DIR=build tests/e2e/run.sh sleep:1 \
+                'sh:gdbus call --session --dest org.kde.StatusNotifierItem-$OB-1 --object-path /StatusNotifierItem --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem IconName' \
+                'sh:gdbus call --session --dest org.kde.StatusNotifierItem-$OB-1 --object-path /StatusNotifierItem/Menu --method com.canonical.dbusmenu.Event 3 clicked "<0>" 0' \
+                sleep:0.5 prop:Visible)
+          echo "$out"
+          grep -q "SH: (<'onboard-cpp'>,)" <<<"$out"
+          grep -q 'PROP: (<false>,)' <<<"$out"
+
   deb:
     name: deb ${{ matrix.distro }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}

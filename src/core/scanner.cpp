@@ -35,14 +35,6 @@ bool path_scannable(const LayoutItem& item)
     return true;
 }
 
-struct IntRect {
-    int x, y;
-};
-IntRect int_rect(const Key* k)
-{
-    const Rect r = k->canvas_border_rect();
-    return {static_cast<int>(std::lround(r.x)), static_cast<int>(std::lround(r.y))};
-}
 
 }  // namespace
 
@@ -80,38 +72,68 @@ std::vector<ScanAction> supported_scan_actions(ScanMode mode)
 // ---------------------------------------------------------------------------
 // Chunker
 
+namespace {
+
+/// Keys in rows, top to bottom, each row left to right. Keys belong to a
+/// row when their vertical centers are close: rects of a row differ by
+/// fractions of a pixel on screen (Onboard compared rounded rects).
+std::vector<std::vector<Key*>> rows_of(std::vector<Key*> keys)
+{
+    auto center_y = [](const Key* k) {
+        const Rect r = k->canvas_border_rect();
+        return r.y + r.h / 2;
+    };
+    std::stable_sort(keys.begin(), keys.end(), [&](const Key* a, const Key* b) { return center_y(a) < center_y(b); });
+    std::vector<std::vector<Key*>> rows;
+    double row_y = 0.0, row_h = 0.0;
+    for (Key* k : keys) {
+        const double y = center_y(k), h = k->canvas_border_rect().h;
+        if (rows.empty() || std::abs(y - row_y) > 0.5 * std::min(row_h, h)) {
+            rows.emplace_back();
+            row_y = y;
+            row_h = h;
+        }
+        rows.back().push_back(k);
+    }
+    for (auto& row : rows)
+        std::stable_sort(row.begin(), row.end(), [](const Key* a, const Key* b) {
+            return a->canvas_border_rect().x < b->canvas_border_rect().x;
+        });
+    return rows;
+}
+
+Chunker::Node leaf(Key* key)
+{
+    Chunker::Node n;
+    n.key = key;
+    return n;
+}
+
+}  // namespace
+
 void Chunker::chunk(std::vector<Key*> keys)
 {
-    // FlatChunker: sorted by y, then x
-    auto by_location = [](const Key* a, const Key* b) {
-        const IntRect ra = int_rect(a), rb = int_rect(b);
-        return ra.y != rb.y ? ra.y < rb.y : ra.x < rb.x;
-    };
     root_ = Node{};
     if (kind_ == Kind::Group) {
-        // by scan priority and location; groups of priorities, rows of keys
-        std::stable_sort(keys.begin(), keys.end(), [&](const Key* a, const Key* b) {
-            const int pa = scan_priority(*a), pb = scan_priority(*b);
-            return pa != pb ? pa < pb : by_location(a, b);
-        });
+        // groups of scan priorities, rows of keys
+        std::stable_sort(keys.begin(), keys.end(),
+                         [](const Key* a, const Key* b) { return scan_priority(*a) < scan_priority(*b); });
         std::vector<Node> groups;
-        int last_priority = std::numeric_limits<int>::min();
-        int last_y = std::numeric_limits<int>::min();
-        for (Key* key : keys) {
-            const int p = scan_priority(*key);
-            if (groups.empty() || p != last_priority) {
-                last_priority = p;
-                last_y = std::numeric_limits<int>::min();
-                groups.emplace_back();
+        for (std::size_t i = 0; i < keys.size();) {
+            const int p = scan_priority(*keys[i]);
+            std::size_t j = i;
+            while (j < keys.size() && scan_priority(*keys[j]) == p)
+                ++j;
+            Node group;
+            for (auto& row : rows_of(std::vector<Key*>(keys.begin() + static_cast<long>(i),
+                                                       keys.begin() + static_cast<long>(j)))) {
+                Node r;
+                for (Key* k : row)
+                    r.children.push_back(leaf(k));
+                group.children.push_back(std::move(r));
             }
-            const int y = int_rect(key).y;
-            if (y != last_y) {
-                last_y = y;
-                groups.back().children.emplace_back();
-            }
-            Node leaf;
-            leaf.key = key;
-            groups.back().children.back().children.push_back(std::move(leaf));
+            groups.push_back(std::move(group));
+            i = j;
         }
         if (groups.size() == 1)
             root_ = std::move(groups.front());
@@ -119,25 +141,17 @@ void Chunker::chunk(std::vector<Key*> keys)
             root_.children = std::move(groups);
     }
     else {
-        std::stable_sort(keys.begin(), keys.end(), by_location);
-        if (kind_ == Kind::Grid) {
-            // rows: a new one whenever x jumps back
-            int last_x = std::numeric_limits<int>::max();
-            for (Key* key : keys) {
-                const int x = int_rect(key).x;
-                if (x < last_x)
-                    root_.children.emplace_back();
-                last_x = x;
-                Node leaf;
-                leaf.key = key;
-                root_.children.back().children.push_back(std::move(leaf));
+        const auto rows = rows_of(std::move(keys));
+        for (const auto& row : rows) {
+            if (kind_ == Kind::Grid) {
+                Node r;
+                for (Key* k : row)
+                    r.children.push_back(leaf(k));
+                root_.children.push_back(std::move(r));
             }
-        }
-        else {
-            for (Key* key : keys) {
-                Node leaf;
-                leaf.key = key;
-                root_.children.push_back(std::move(leaf));
+            else {
+                for (Key* k : row)
+                    root_.children.push_back(leaf(k));
             }
         }
     }
@@ -317,18 +331,27 @@ void Scanner::update_layer()
     if (activation_timer_.is_running())
         return;  // the activation updates afterwards
     std::vector<Key*> keys;
+    std::vector<std::pair<Key*, Rect>> placed;
     if (LayoutRoot* layout = keyboard_.layout())
         for (Key* k : layout->item().keys())
-            if (k->is_path_visible() && k->sensitive && path_scannable(*k) && !k->canvas_border_rect().is_empty())
+            if (k->is_path_visible() && k->sensitive && path_scannable(*k) && !k->canvas_border_rect().is_empty()) {
                 keys.push_back(k);
-    if (chunker_ && keys == keys_)
+                placed.emplace_back(k, k->canvas_border_rect());
+            }
+    if (chunker_ && placed == keys_)
         return;  // nothing changed: keep scanning where we are
     reset();
-    keys_ = keys;
+    keys_ = std::move(placed);
     const Chunker::Kind kind = mode_ == ScanMode::Overscan   ? Chunker::Kind::Flat
                                : mode_ == ScanMode::Directed ? Chunker::Kind::Grid
                                                              : Chunker::Kind::Group;
     chunker_ = std::make_unique<Chunker>(kind);
+    if (log_level() >= LogLevel::Debug)
+        for (const Key* k : keys) {
+            const Rect r = k->canvas_border_rect();
+            OB_DEBUG(LOG, "scannable ", k->theme_id, " ", r.x, ",", r.y, " ", r.w, "x", r.h, " priority ",
+                     scan_priority(*k));
+        }
     chunker_->chunk(std::move(keys));
     init_position();
 }

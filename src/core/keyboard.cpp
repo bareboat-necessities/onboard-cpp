@@ -652,6 +652,8 @@ void Keyboard::on_layout_fitted()
     for (const auto& palette : palettes_)
         palette->on_layout_fitted();
     word_suggestions_->on_layout_fitted();
+    if (scanner_)
+        scanner_->update_layer();  // the keys moved: chunk them again
 }
 
 void Keyboard::redraw_labels(bool invalidate)

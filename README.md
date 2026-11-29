@@ -39,68 +39,28 @@ Ported from Onboard:
 - Window, background and inactive transparency
 
 - Touch handles for moving/resizing with a finger (long-press the move
-  key), theme editor (*Customize theme*, New, Delete), key press sounds
+  key), theme editor (*Customize theme*: key style, colors per key state,
+  font and attributes; New, Delete), key press sounds
 - On Wayland, characters outside the system keymap (emoji, accents,
   symbols) are typed through the virtual-keyboard protocol
+- Word suggestions: completion and next-word prediction from Onboard's
+  language models (29 languages), learning what you type into a user model
+  (Onboard's learned models are imported), spelling suggestions,
+  auto-correction and auto-capitalization (hunspell or aspell), punctuation
+  assistance, language menu, pause learning
+- Scanning for switch access: automatic, critical overscan, step and
+  directed scan, with the pointer or a switch device
+- Hover click: resting the pointer clicks — anywhere on X11 (honoring the
+  click helper buttons), on the keyboard itself on Wayland
+- Status icon (StatusNotifierItem/AppIndicator, e.g. wf-panel-pi; the
+  classic tray on X11) with Show/Hide, Preferences, Help, Quit
 
-Not ported (yet): word suggestions/prediction and the rest of *Typing
-Assistance*, scanning for switch access, hover (dwell) click, the status
-icon, and editing single colors of a color scheme. Their options are
-greyed out in the preferences.
+Options that need GNOME or mousetweaks, XEmbed, layout editing and tablet
+mode detection remain greyed out in the preferences.
 
-Memory: about 36 MB resident under X11 (most of it shared GTK libraries),
-roughly a third of the Python original.
-
-## Install on a Raspberry Pi
-
-Every push builds `arm64` and `armhf` packages for Debian 12 *bookworm* and
-13 *trixie* (Raspberry Pi OS is based on them). Download the artifact that
-matches your system from the repository's **Actions** tab (or a release),
-then:
-
-```sh
-sudo apt install ./onboard-cpp_*_arm64.deb
-onboard-cpp            # or: Menu → Accessories → Onboard (C++)
-```
-
-`apt install ./file.deb` pulls in the runtime libraries. To start the
-keyboard at login, open its preferences (the ☰ key) and tick *Start
-automatically at login*.
-
-### Raspberry Pi OS (labwc, Wayland)
-
-- The keyboard runs as a native layer-shell surface: it never takes the
-  focus away from the application you type into.
-- Keys are sent through `/dev/uinput`. The package installs a udev rule
-  that gives the logged-in user access and loads the `uinput` module. If
-  typing does nothing right after installing, log out and back in (or
-  reboot) once.
-- Key labels follow the keyboard layout configured in Raspberry Pi
-  Configuration (`XKB_DEFAULT_LAYOUT` in `~/.config/labwc/environment`,
-  falling back to `/etc/default/keyboard`).
-- Raspberry Pi OS ships *squeekboard*. Disable it (Raspberry Pi
-  Configuration → Display → On-screen keyboard, or `raspi-config`) so the
-  two keyboards don't compete.
-- Docking: `onboard-cpp --dock` keeps the keyboard at the bottom edge and
-  makes maximized windows end above it.
-- Click helpers: after picking a click type, the next tap anywhere outside
-  the keyboard is caught by an invisible overlay and replayed as that click
-  through a virtual pointer (also uinput). A drag click takes two taps:
-  where to press and where to release.
-- Characters that aren't on the system keyboard layout (emoji, accented
-  letters of other languages) can't be sent through uinput; onboard-cpp
-  types those with the Wayland virtual-keyboard protocol (labwc, wayfire
-  and sway support it).
-- Docked: drag the move key to switch between the top and bottom edge.
-  Long-press it for big touch handles to resize.
-
-On compositors without layer-shell, onboard-cpp restarts itself on
-XWayland and still types into all applications through uinput.
-
-### X11 (older Raspberry Pi OS, other desktops)
-
-XTest is used for typing; nothing needs to be configured. Use
-`--key-synth=uinput` if XTest isn't available.
+Memory: about 38 MB resident under X11 (most of it shared GTK libraries),
+roughly a third of the Python original; word suggestions add 2–3 MB for a
+language model.
 
 ## Usage
 
@@ -122,6 +82,19 @@ The click helper column offers middle, secondary (right), double and drag
 click: tap one, then click or tap where it should happen. Tap it again to
 cancel. On X11 a drag ends when the pointer rests for a second, as in
 Onboard.
+
+Word suggestions (*Preferences → Typing Assistance*) appear in a bar above
+the keys of the layouts that have one (*Compact*, *Small*, …). Tap a
+suggestion to complete the word; the arrow shows more. What you type is
+learned only where the text field is known through AT-SPI (and never in
+password fields); suggestions you pick are always learned. Learned words are
+in `~/.local/share/onboard-cpp/models/<language>.lm`. Spelling suggestions
+need `hunspell` and a dictionary (`hunspell-en-us`, `hunspell-de-de`, …).
+
+Scanning (*Preferences → Universal Access*) highlights groups of keys one
+after another; tap anywhere on the keyboard (or press the switch) to select.
+A switch device other than the pointer is read from `/dev/input`, which
+needs the user in the group `input`.
 
 Show and hide from a panel button, a script or a GPIO handler:
 
@@ -172,6 +145,34 @@ enabled=true
 [auto-show]
 enabled=false             # needs the AT-SPI accessibility bus
 
+[word-suggestions]
+enabled=false
+auto-learn=true
+spelling-suggestions-enabled=true
+max-word-choices=5
+wordlist-buttons=previous-predictions;next-predictions;language;hide;
+
+[typing-assistance]
+active-language=          # e.g. de_DE; empty: the system language
+spell-check-backend=hunspell   # hunspell, aspell
+auto-capitalization=false
+auto-correction=false
+
+[scanner]
+enabled=false
+mode=Autoscan             # Autoscan, Overscan, Stepscan, Directed
+interval=1.2
+device-name=Default       # Default: the pointer on the keyboard
+
+[universal-access]
+hover-click-enabled=false
+hover-click-delay=1.2
+hover-click-motion-threshold=10
+
+[main]
+show-status-icon=true
+status-icon-provider=auto       # auto, AppIndicator, GtkStatusIcon
+
 [snippets]
 0=Hi|Hello world
 ```
@@ -217,11 +218,11 @@ X11 client receives (see the comment at the top of the script).
 
 | Directory       | Contents                                                        |
 |-----------------|-----------------------------------------------------------------|
-| `src/core`      | Layout model and loader, geometry, themes, color schemes, typing logic, config — no GTK |
+| `src/core`      | Layout model and loader, geometry, themes, color schemes, typing logic, language models and word suggestions, scanner, config — no GTK |
 | `src/render`    | Cairo/Pango rendering of keys and layouts                        |
-| `src/platform`  | Keymap access, XTest and uinput key synthesis                    |
-| `src/ui`        | GTK windows, popups, icon, D-Bus service, auto-show, preferences |
-| `data`          | Onboard's layouts, themes, icons, EmojiOne images and preferences UI; desktop file, udev rule, man pages |
+| `src/platform`  | Keymap access, XTest and uinput key synthesis, switch devices    |
+| `src/ui`        | GTK windows, popups, icon, D-Bus service, auto-show, AT-SPI text context, spell checker, hover click, status icon, preferences |
+| `data`          | Onboard's layouts, themes, language models, icons, EmojiOne images and preferences UI; desktop file, udev rule, man pages |
 | `tests`         | Unit tests (`onboard-tests`) and the Xvfb end-to-end script      |
 
 ## License

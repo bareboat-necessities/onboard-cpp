@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "geometry.hpp"
 #include "timer.hpp"
 
 #include <memory>
@@ -116,7 +117,7 @@ private:
     ScanMode mode_ = ScanMode::Autoscan;
     bool user_scan_ = false;
     std::unique_ptr<Chunker> chunker_;
-    std::vector<Key*> keys_;  // what was chunked
+    std::vector<std::pair<Key*, Rect>> keys_;  // what was chunked, where
     Timer timer_;
     Timer activation_timer_;
     int flash_ = 0;

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
 
 project(onboard-cpp
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "Onboard on-screen keyboard, ported to C++"
     HOMEPAGE_URL "https://github.com/bareboat-necessities/onboard-cpp"
     LANGUAGES C CXX)

@@ -1,4 +1,4 @@
-.TH ONBOARD-CPP 1 "November 2026" "onboard-cpp 0.3.0" "User Commands"
+.TH ONBOARD-CPP 1 "November 2026" "onboard-cpp 0.4.0" "User Commands"
 .SH NAME
 onboard-cpp \- on-screen keyboard (C++ port of Onboard)
 .SH SYNOPSIS
@@ -15,6 +15,11 @@ Keys are sent with the XTest extension on X11 and through a virtual
 the layer-shell protocol (labwc, wayfire, sway) the keyboard runs as a native
 Wayland surface that never takes the keyboard focus; elsewhere it restarts
 itself on XWayland.
+.PP
+Word suggestions complete and predict words from Onboard's language models
+and learn from what is typed; spelling suggestions use hunspell or aspell.
+Scanning offers switch access, hover click clicks when the pointer rests,
+and a status icon gives access to the keyboard and its preferences.
 .PP
 Starting
 .B onboard-cpp
@@ -113,6 +118,13 @@ moved or resized.
 .I ~/.local/share/onboard\-cpp/themes/
 User layouts and themes; they take precedence over the bundled ones in
 \fI/usr/share/onboard\-cpp/\fR.
+.TP
+.I ~/.local/share/onboard\-cpp/models/
+Learned word suggestions, one \fI.lm\fR file per language. If there is none
+yet, the one of Onboard in \fI~/.local/share/onboard/models/\fR is used.
+.TP
+.I /usr/share/onboard\-cpp/models/
+Onboard's system language models.
 .TP
 .I ~/.config/autostart/onboard\-cpp.desktop
 Created by the "Start automatically at login" preference.

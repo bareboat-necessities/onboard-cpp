@@ -51,12 +51,21 @@ export ONBOARD_CPP_DATA_DIR=$SRC_DIR/data
 ONBOARD_CPP_DUMP_KEYS=1 ${E2E_WRAPPER:-} "$BUILD_DIR/onboard-cpp" -d "${OBDEBUG:-info}" ${ONBOARD_ARGS:-} \
     > "$OUT/keys.txt" 2> "$OUT/onboard.log" &
 OB=$!
-# wait for the first draw, which dumps the key positions
+# wait for the first draw, which dumps the key positions; a keyboard that
+# starts hidden (E2E_HIDDEN=1, e.g. with auto-show) only for its D-Bus name
+up() {
+    if [ -n "${E2E_HIDDEN:-}" ]; then
+        gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+            --method org.freedesktop.DBus.NameHasOwner org.onboard.Onboard 2>/dev/null | grep -q true
+    else
+        grep -q '^KEY ' "$OUT/keys.txt" 2>/dev/null
+    fi
+}
 for _ in $(seq 100); do
-    grep -q '^KEY ' "$OUT/keys.txt" 2>/dev/null && break
+    up && break
     sleep 0.2
 done
-grep -q '^KEY ' "$OUT/keys.txt" || echo "e2e: keyboard didn't come up" >&2
+up || echo "e2e: keyboard didn't come up" >&2
 sleep 0.5
 
 key() { grep "^KEY $1 " "$OUT/keys.txt" | tail -1 | awk '{print $3, $4}'; }  # latest layout
@@ -87,6 +96,7 @@ for k in "$@"; do
     drag:*) "$OUT/xclick" drag $(echo "${k#drag:}" | tr , " "); sleep 0.2 ;;
     swipe:*) "$OUT/xclick" swipe $(echo "${k#swipe:}" | tr , " "); sleep 0.2 ;;
     move:*) "$OUT/xclick" move $(echo "${k#move:}" | tr , " "); sleep 0.1 ;;
+    xkey:*) "$OUT/xclick" key "${k#xkey:}"; sleep 0.2 ;;  # a key from outside (XTest)
     sh:*) eval "${k#sh:}" 2>&1 | sed 's/^/SH: /' ;;  # $OB is the keyboard's pid
     *) click "$k" ;;
     esac

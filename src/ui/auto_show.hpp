@@ -8,11 +8,17 @@
 
 #pragma once
 
+#include "core/auto_show_pause.hpp"
 #include "core/timer.hpp"
+
+#include <memory>
+#include <string>
 
 namespace onboard {
 
 class Application;
+class InputDeviceWatcher;
+class PhysicalKeyMonitor;
 
 class AutoShow {
 public:
@@ -31,11 +37,28 @@ public:
     /// Suppress auto-hiding after the user showed the keyboard manually.
     void lock_visible(bool visible) { locked_visible_ = visible; }
 
+    /// Hide-on-key-press and keyboard detection settings changed (and the
+    /// scanner's switch, which doesn't count as keyboard).
+    void apply_settings();
+    /// A key on a physical keyboard: hide, and pause auto-show for a while.
+    void on_physical_key(const std::string& device);
+    /// Auto-show is paused after typing on a physical keyboard.
+    bool is_paused() const { return pause_.is_paused(); }
+    void resume() { pause_.resume(); }
+    /// A keyboard is plugged in and keyboard detection is on: no auto-show.
+    bool keyboard_detected() const { return keyboard_detected_; }
+
 private:
     Application& app_;
     bool available_ = false;
     bool locked_visible_ = false;
     Timer timer_;
+    AutoShowPause pause_;
+    std::unique_ptr<PhysicalKeyMonitor> key_monitor_;
+    // keyboard device detection (Onboard's "External Keyboards")
+    void update_keyboard_detection();
+    std::unique_ptr<InputDeviceWatcher> device_watcher_;
+    bool keyboard_detected_ = false;
     void* listener_ = nullptr;
     void* focused_editable_ = nullptr;  // AtspiAccessible*, referenced
 };

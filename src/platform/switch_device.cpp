@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -59,7 +60,9 @@ bool any_bit(const std::string& bitmap, int first, int last)
 
 std::vector<InputDeviceInfo> list_input_devices()
 {
-    std::ifstream in("/proc/bus/input/devices");
+    // for tests: another file in the same format
+    const char* file = std::getenv("ONBOARD_CPP_TEST_INPUT_DEVICES");
+    std::ifstream in(file ? file : "/proc/bus/input/devices");
     return parse_input_devices(in);
 }
 
@@ -68,9 +71,14 @@ std::vector<InputDeviceInfo> parse_input_devices(std::istream& in)
     std::vector<InputDeviceInfo> out;
     std::string line;
     InputDeviceInfo dev;
-    std::string key_bits;
+    std::string key_bits, vendor, product;
     auto flush = [&] {
         if (!dev.name.empty() && !dev.event_node.empty()) {
+            std::string name = dev.name;
+            std::replace(name.begin(), name.end(), ' ', '_');
+            dev.hardware_id = vendor + ":" + product + ":" + name;
+            dev.is_keyboard = bitmap_test(key_bits, KEY_A) && bitmap_test(key_bits, KEY_Z) &&
+                              bitmap_test(key_bits, KEY_SPACE);
             dev.is_mouse = bitmap_test(key_bits, BTN_LEFT);
             dev.has_buttons = any_bit(key_bits, BTN_MISC, BTN_DIGI);
             dev.has_keys = bitmap_test(key_bits, KEY_SPACE) || bitmap_test(key_bits, KEY_ENTER) ||
@@ -81,13 +89,25 @@ std::vector<InputDeviceInfo> parse_input_devices(std::istream& in)
         }
         dev = InputDeviceInfo{};
         key_bits.clear();
+        vendor.clear();
+        product.clear();
     };
     while (std::getline(in, line)) {
         if (line.empty()) {
             flush();
             continue;
         }
-        if (line.starts_with("N: Name=")) {
+        if (line.starts_with("I: ")) {  // I: Bus=0003 Vendor=046d Product=c52b Version=0111
+            std::istringstream is(line.substr(3));
+            std::string field;
+            while (is >> field) {
+                if (field.starts_with("Vendor="))
+                    vendor = field.substr(7);
+                else if (field.starts_with("Product="))
+                    product = field.substr(8);
+            }
+        }
+        else if (line.starts_with("N: Name=")) {
             dev.name = line.substr(8);
             if (dev.name.size() >= 2 && dev.name.front() == '"' && dev.name.back() == '"')
                 dev.name = dev.name.substr(1, dev.name.size() - 2);

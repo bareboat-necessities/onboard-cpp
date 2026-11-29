@@ -284,11 +284,59 @@ private:
 
 }  // namespace
 
+std::vector<InputDeviceInfo> connected_keyboards()
+{
+    std::vector<InputDeviceInfo> out;
+    for (InputDeviceInfo& d : list_input_devices()) {
+        // virtual keyboards (uinput) have no physical location
+        if (!d.is_keyboard || d.phys.empty() || !PhysicalKeyMonitor::is_physical_keyboard(d.name))
+            continue;
+        if (std::none_of(out.begin(), out.end(), [&](const InputDeviceInfo& o) { return o.hardware_id == d.hardware_id; }))
+            out.push_back(std::move(d));
+    }
+    return out;
+}
+
+bool device_id_matches(const std::string& id, const std::string& name)
+{
+    return id == name || id.starts_with(name + " (");
+}
+
+InputDeviceWatcher::InputDeviceWatcher(std::function<void()> on_change)
+    : on_change_(std::move(on_change)), settle_(std::make_unique<Timer>())
+{
+    // tests replace /proc/bus/input/devices with a file of their own
+    const char* test_file = std::getenv("ONBOARD_CPP_TEST_INPUT_DEVICES");
+    GFile* file = g_file_new_for_path(test_file ? test_file : "/dev/input");
+    monitor_ = test_file ? g_file_monitor_file(file, G_FILE_MONITOR_NONE, nullptr, nullptr)
+                         : g_file_monitor_directory(file, G_FILE_MONITOR_NONE, nullptr, nullptr);
+    g_object_unref(file);
+    if (!monitor_) {
+        OB_INFO(LOG, "can't watch /dev/input: keyboards plugged in later aren't noticed");
+        return;
+    }
+    g_signal_connect(monitor_, "changed", G_CALLBACK(+[](GFileMonitor*, GFile*, GFile*, GFileMonitorEvent, gpointer d) {
+                         // a device brings several nodes: once they're all there
+                         auto* self = static_cast<InputDeviceWatcher*>(d);
+                         self->settle_->start_once(0.5, [self] { self->on_change_(); });
+                     }),
+                     this);
+}
+
+InputDeviceWatcher::~InputDeviceWatcher()
+{
+    if (monitor_) {
+        g_signal_handlers_disconnect_by_data(monitor_, this);
+        g_object_unref(monitor_);
+    }
+}
+
 bool PhysicalKeyMonitor::is_physical_keyboard(const std::string& name)
 {
     if (name.find("XTEST") != std::string::npos || name.starts_with("Onboard"))
         return false;  // synthesized keys, ours or other programs'
-    for (std::string_view special : {"Power Button", "Sleep Button", "Lid Switch", "Video Bus", "pwr_button"})
+    // buttons, and HDMI-CEC remotes (the Raspberry Pi's vc4-hdmi devices)
+    for (std::string_view special : {"Power Button", "Sleep Button", "Lid Switch", "Video Bus", "pwr_button", "hdmi"})
         if (contains_nocase(name, special))
             return false;
     return true;
@@ -304,9 +352,8 @@ void PhysicalKeyMonitor::set_ignored_devices(std::vector<std::string> ids)
 
 bool PhysicalKeyMonitor::is_ignored(const std::string& name) const
 {
-    // switch device ids are the name, or the name and where it's plugged in
     return std::any_of(ignored_.begin(), ignored_.end(),
-                       [&](const std::string& id) { return id == name || id.starts_with(name + " ("); });
+                       [&](const std::string& id) { return device_id_matches(id, name); });
 }
 
 std::unique_ptr<PhysicalKeyMonitor> PhysicalKeyMonitor::create(Handler handler)

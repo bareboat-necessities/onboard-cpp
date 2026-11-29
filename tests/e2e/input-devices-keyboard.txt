@@ -1,0 +1,30 @@
+I: Bus=0003 Vendor=0000 Product=0000 Version=0111
+N: Name="vc4-hdmi-0"
+P: Phys=vc4-hdmi-0/input0
+S: Sysfs=/devices/x
+U: Uniq=
+H: Handlers=sysrq kbd event2 leds
+B: PROP=0
+B: EV=120013
+B: KEY=100000000 0 0 400000000000 168000000000 10000ffc
+
+I: Bus=0003 Vendor=2333 Product=6666 Version=0111
+N: Name="ydotoold virtual device"
+P: Phys=
+S: Sysfs=/devices/x
+U: Uniq=
+H: Handlers=sysrq kbd event9 leds
+B: PROP=0
+B: EV=120013
+B: KEY=ffffff fffffffffffffffe
+
+I: Bus=0003 Vendor=046d Product=c52b Version=0111
+N: Name="Logitech K400"
+P: Phys=usb-0000:01:00.0-1.2/input2
+S: Sysfs=/devices/x
+U: Uniq=
+H: Handlers=sysrq kbd event5 leds
+B: PROP=0
+B: EV=120013
+B: KEY=ffffff fffffffffffffffe
+

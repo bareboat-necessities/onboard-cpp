@@ -21,9 +21,11 @@ struct InputDeviceInfo {
     std::string name;
     std::string phys;         // e.g. usb-0000:01:00.0-1.3/input0
     std::string event_node;   // /dev/input/eventN
+    std::string hardware_id;  // vendor:product:name, e.g. 046d:c52b:Logitech_K400 (Onboard's style)
     bool has_buttons = false; // mouse, joystick or generic buttons (BTN_*): sends buttons
     bool is_mouse = false;
     bool has_keys = false;
+    bool is_keyboard = false; // letters and space: a keyboard to type on, not a remote or a power button
     bool readable = false;
 };
 

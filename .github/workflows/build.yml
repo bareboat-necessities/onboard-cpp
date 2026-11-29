@@ -128,6 +128,29 @@ jobs:
           grep -q 'PROP: (<true>,)' <<<"$out"
           if grep 'key pressed on' build/e2e/onboard.log; then exit 1; fi
 
+      - name: End-to-end no auto-show while a keyboard is plugged in
+        run: |
+          # a device list in the format of /proc/bus/input/devices: an HDMI-CEC
+          # remote and a virtual keyboard (neither counts), then a real keyboard
+          devices=$(mktemp)
+          cp tests/e2e/input-devices-keyboard.txt "$devices"
+          out=$(ONBOARD_CPP_TEST_INPUT_DEVICES="$devices" E2E_HIDDEN=1 BUILD_DIR=build \
+                E2E_CONFIG='[auto-show]\nenabled=true\nkeyboard-device-detection-enabled=true' tests/e2e/run.sh \
+                sleep:1 gdbus:Show prop:Visible "sh:cp tests/e2e/input-devices-none.txt $devices" sleep:1.5 \
+                "sh:cp tests/e2e/input-devices-keyboard.txt $devices" sleep:1.5 prop:Visible)
+          echo "$out"
+          echo "--- onboard.log"; cat build/e2e/onboard.log
+          grep -q "keyboard 'Logitech K400' plugged in" build/e2e/onboard.log
+          grep -q 'no keyboard plugged in' build/e2e/onboard.log
+          # plugged in again: hidden, even though it was shown by hand (as Onboard)
+          test "$(grep '^PROP' <<<"$out" | tr -d '\n')" = 'PROP: (<true>,)PROP: (<false>,)'
+          # an ignored keyboard doesn't count
+          cp tests/e2e/input-devices-keyboard.txt "$devices"
+          ONBOARD_CPP_TEST_INPUT_DEVICES="$devices" E2E_HIDDEN=1 BUILD_DIR=build \
+              E2E_CONFIG='[auto-show]\nenabled=true\nkeyboard-device-detection-enabled=true\nkeyboard-device-detection-exceptions=046d:c52b:Logitech_K400;' \
+              tests/e2e/run.sh sleep:1 >/dev/null
+          if grep 'plugged in' build/e2e/onboard.log; then exit 1; fi
+
   deb:
     name: deb ${{ matrix.distro }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}

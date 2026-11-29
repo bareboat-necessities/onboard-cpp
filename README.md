@@ -32,7 +32,9 @@ Ported from Onboard:
   keyboard hides it and keeps it from popping up for a while (30 minutes
   by default, as Onboard). On X11 this works out of the box; on Wayland
   the keyboards are read in `/dev/input`, so the user needs to be in the
-  group `input` (Raspberry Pi OS's first user is)
+  group `input` (Raspberry Pi OS's first user is). Optionally no auto-show
+  at all while a keyboard is plugged in, with keyboards to ignore (e.g. a
+  Pi 400's built-in one); this needs no permissions
 - Key synthesis through XTest (X11) or a virtual uinput keyboard (Wayland)
 - Click helpers: make the next click a secondary (right), middle, double
   or drag click — handy on touch screens (X11 and Wayland)
@@ -167,6 +169,11 @@ hide-on-key-press=true
 # hide-on-key-press-pause: seconds without auto-show afterwards; 0: none,
 # -1: until the keyboard is shown by hand
 hide-on-key-press-pause=1800
+# keyboard-device-detection-enabled: no auto-show while keyboards are plugged in
+keyboard-device-detection-enabled=false
+# keyboard-device-detection-exceptions: keyboards that don't count, as listed in
+# the preferences (vendor:product:name)
+keyboard-device-detection-exceptions=
 
 [word-suggestions]
 enabled=false

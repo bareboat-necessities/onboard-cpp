@@ -14,12 +14,42 @@
 
 #pragma once
 
+#include "switch_device.hpp"
+
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
+typedef struct _GFileMonitor GFileMonitor;
+
 namespace onboard {
+
+class Timer;
+
+/// Keyboards to type on that are plugged in (Onboard's keyboard device
+/// detection): real ones with letters, not remotes, HDMI-CEC, power buttons
+/// or virtual devices; one entry per hardware id. Needs no permissions.
+std::vector<InputDeviceInfo> connected_keyboards();
+
+/// A switch device id ("name", or "name (phys)" for identical devices)
+/// denotes a device of this name.
+bool device_id_matches(const std::string& id, const std::string& name);
+
+/// Calls back when input devices are plugged in or out (watches /dev/input;
+/// needs no permissions).
+class InputDeviceWatcher {
+public:
+    explicit InputDeviceWatcher(std::function<void()> on_change);
+    ~InputDeviceWatcher();
+    InputDeviceWatcher(const InputDeviceWatcher&) = delete;
+    InputDeviceWatcher& operator=(const InputDeviceWatcher&) = delete;
+
+private:
+    std::function<void()> on_change_;
+    GFileMonitor* monitor_ = nullptr;
+    std::unique_ptr<Timer> settle_;
+};
 
 class PhysicalKeyMonitor {
 public:

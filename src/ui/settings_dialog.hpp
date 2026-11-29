@@ -20,6 +20,7 @@
 namespace onboard {
 
 class Application;
+class InputDeviceWatcher;
 
 class SettingsDialog {
 public:
@@ -59,6 +60,8 @@ private:
     void fill_theme_list();
     void update_theme_buttons();
     void init_snippet_page();
+    void init_keyboard_devices_view();
+    void fill_keyboard_devices();
     void show_docking_dialog();
 
     static void on_response(GtkDialog*, int response, gpointer self);
@@ -77,6 +80,9 @@ private:
     GtkListStore* theme_store_ = nullptr;
     GtkListStore* snippet_store_ = nullptr;
     GtkWidget* snippet_view_ = nullptr;
+    // auto-show's external keyboards: refreshed when keyboards come or go
+    GtkListStore* keyboard_store_ = nullptr;
+    std::unique_ptr<InputDeviceWatcher> device_watcher_;
 };
 
 }  // namespace onboard

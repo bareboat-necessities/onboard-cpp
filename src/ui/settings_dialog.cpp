@@ -13,6 +13,7 @@
 #include "core/log.hpp"
 #include "core/util.hpp"
 #include "platform/key_synth.hpp"
+#include "platform/physical_keys.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -56,8 +57,7 @@ constexpr const char* UNSUPPORTED[] = {
     // Auto-show
     "reposition_method_floating_combobox", "reposition_method_docked_combobox",
     "tablet_mode_detection_enabled_toggle", "tablet_mode_enter_key_entry",
-    "tablet_mode_leave_key_entry", "entry1", "entry2", "keyboard_device_detection_enabled_toggle",
-    "keyboard_detection_devices_view",
+    "tablet_mode_leave_key_entry", "entry1", "entry2",
     // Universal Access
     "hide_click_type_window_toggle",
     "enable_click_type_window_on_exit_toggle",
@@ -146,6 +146,9 @@ bool SettingsDialog::build()
         "hide_on_key_press_pause_combobox",
         [&s] { return std::to_string(std::lround(s.auto_show_hide_on_key_press_pause)); },
         [&s](const std::string& id) { s.auto_show_hide_on_key_press_pause = std::strtod(id.c_str(), nullptr); });
+    bind_check("keyboard_device_detection_enabled_toggle", [&s] { return s.auto_show_keyboard_device_detection; },
+               [&s](bool v) { s.auto_show_keyboard_device_detection = v; });
+    init_keyboard_devices_view();
     if (GtkWidget* toggle = w("hide_on_key_press_toggle"); toggle && is_wayland_session())
         gtk_widget_set_tooltip_text(toggle, tr("On Wayland this reads the keyboards in /dev/input: the user needs "
                                                "to be in the group \"input\"."));
@@ -361,11 +364,70 @@ void SettingsDialog::teardown()
         window_ = nullptr;
     }
     g_clear_object(&builder_);
+    device_watcher_.reset();
+    keyboard_store_ = nullptr;
     layout_store_ = nullptr;
     theme_store_ = nullptr;
     snippet_store_ = nullptr;
     snippet_view_ = nullptr;
     trim_memory();  // the dialog is big; give the memory back
+}
+
+// --- auto-show: external keyboards ------------------------------------------------
+
+namespace {
+enum KeyboardCol { KBD_ID, KBD_IGNORE, KBD_NAME };
+}
+
+void SettingsDialog::init_keyboard_devices_view()
+{
+    GtkWidget* view = w("keyboard_detection_devices_view");
+    if (!view || !GTK_IS_TREE_VIEW(view))
+        return;
+    keyboard_store_ = gtk_list_store_new(3, G_TYPE_STRING, G_TYPE_BOOLEAN, G_TYPE_STRING);
+    gtk_tree_view_set_model(GTK_TREE_VIEW(view), GTK_TREE_MODEL(keyboard_store_));
+    g_object_unref(keyboard_store_);  // the view keeps it
+    GtkCellRenderer* toggle = gtk_cell_renderer_toggle_new();
+    // Translators (Onboard's): column with toggles to ignore keyboard devices
+    gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(view), -1, tr("Ignore"), toggle, "active", KBD_IGNORE,
+                                                nullptr);
+    gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(view), -1, tr("Device"), gtk_cell_renderer_text_new(),
+                                                "text", KBD_NAME, nullptr);
+    g_signal_connect(toggle, "toggled", G_CALLBACK(+[](GtkCellRendererToggle*, gchar* path, gpointer d) {
+                         auto* self = static_cast<SettingsDialog*>(d);
+                         GtkTreeModel* m = GTK_TREE_MODEL(self->keyboard_store_);
+                         GtkTreeIter it;
+                         if (!m || !gtk_tree_model_get_iter_from_string(m, &it, path))
+                             return;
+                         gchar* id = nullptr;
+                         gboolean ignore = FALSE;
+                         gtk_tree_model_get(m, &it, KBD_ID, &id, KBD_IGNORE, &ignore, -1);
+                         auto& exceptions = self->app_.settings().auto_show_keyboard_device_detection_exceptions;
+                         std::erase(exceptions, std::string(id ? id : ""));
+                         if (!ignore && id)
+                             exceptions.emplace_back(id);
+                         g_free(id);
+                         self->fill_keyboard_devices();
+                         self->changed();
+                     }),
+                     this);
+    fill_keyboard_devices();
+    device_watcher_ = std::make_unique<InputDeviceWatcher>([this] { fill_keyboard_devices(); });
+}
+
+void SettingsDialog::fill_keyboard_devices()
+{
+    if (!keyboard_store_)
+        return;
+    const auto& exceptions = app_.settings().auto_show_keyboard_device_detection_exceptions;
+    gtk_list_store_clear(keyboard_store_);
+    for (const InputDeviceInfo& k : connected_keyboards()) {
+        const bool ignore = std::find(exceptions.begin(), exceptions.end(), k.hardware_id) != exceptions.end();
+        GtkTreeIter it;
+        gtk_list_store_append(keyboard_store_, &it);
+        gtk_list_store_set(keyboard_store_, &it, KBD_ID, k.hardware_id.c_str(), KBD_IGNORE, ignore, KBD_NAME,
+                           k.name.c_str(), -1);
+    }
 }
 
 // --- bindings ------------------------------------------------------------------
@@ -459,8 +521,10 @@ void SettingsDialog::update_dependent_widgets()
     sensitive("docking_settings_button", s.docking_enabled);
     sensitive("word_suggestions_general_box1", s.word_suggestions_enabled);
     sensitive("scanner_settings", s.scanner_enabled);
-    sensitive("hide_on_key_press_toggle", s.auto_show_enabled);
-    sensitive("hide_on_key_press_box", s.auto_show_enabled && s.auto_show_hide_on_key_press);
+    sensitive("auto_show_general_box", s.auto_show_enabled);
+    sensitive("auto_show_external_keyboards_box", s.auto_show_enabled);
+    sensitive("hide_on_key_press_box", s.auto_show_hide_on_key_press);
+    sensitive("keyboard_device_detection_box", s.auto_show_keyboard_device_detection);
     sensitive("status_icon_provider_box", s.show_status_icon);
     sensitive("status_icon_left_click_action_box", s.show_status_icon);
     sensitive("pause_learning_button_toggle", s.auto_learn);

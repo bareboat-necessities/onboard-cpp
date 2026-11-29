@@ -4,6 +4,8 @@ onboard-cpp (0.4.1) unstable; urgency=medium
     auto-show (30 minutes by default), as Onboard's "hide when typing on a
     physical keyboard". XInput 2 on X11; evdev on Wayland, which needs the
     group "input".
+  * Auto-show: optionally no auto-show while a keyboard is plugged in, with
+    keyboards to ignore (Onboard's "External Keyboards").
 
  -- Bareboat Necessities <bareboat-necessities@users.noreply.github.com>  Sun, 29 Nov 2026 05:00:00 +0000
 

@@ -269,6 +269,8 @@ void Config::load_file(const fs::path& file)
     read_bool(k, "auto-show", "enabled", s.auto_show_enabled);
     read_bool(k, "auto-show", "hide-on-key-press", s.auto_show_hide_on_key_press);
     read_double(k, "auto-show", "hide-on-key-press-pause", s.auto_show_hide_on_key_press_pause);
+    read_bool(k, "auto-show", "keyboard-device-detection-enabled", s.auto_show_keyboard_device_detection);
+    read_list(k, "auto-show", "keyboard-device-detection-exceptions", s.auto_show_keyboard_device_detection_exceptions);
 
     read_string(k, "typing-assistance", "active-language", s.active_language);
     read_list(k, "typing-assistance", "recent-languages", s.recent_languages);
@@ -409,6 +411,8 @@ bool Config::save() const
     gchar pause[G_ASCII_DTOSTR_BUF_SIZE];  // whole seconds: "1800", not "1.8e+03"
     g_key_file_set_string(k, "auto-show", "hide-on-key-press-pause",
                           g_ascii_formatd(pause, sizeof(pause), "%g", s.auto_show_hide_on_key_press_pause));
+    g_key_file_set_boolean(k, "auto-show", "keyboard-device-detection-enabled", s.auto_show_keyboard_device_detection);
+    write_list(k, "auto-show", "keyboard-device-detection-exceptions", s.auto_show_keyboard_device_detection_exceptions);
 
     g_key_file_set_string(k, "typing-assistance", "active-language", s.active_language.c_str());
     write_list(k, "typing-assistance", "recent-languages", s.recent_languages);

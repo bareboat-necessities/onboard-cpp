@@ -180,11 +180,73 @@ TEST(autoscan_runs_with_the_timer)
 TEST(overscan_backtracks_then_activates)
 {
     ScanFixture f("Overscan");
-    f.scanner().handle_button(1, true);  // fast forward
-    pump(0.05);
+    Chunker* c = f.scanner().chunker();
+    Key* first = c->key();
+    CHECK(first != nullptr);
+    f.scanner().handle_button(1, true);  // fast forward from the first key
     f.scanner().handle_button(1, true);  // backtrack slowly
-    pump(0.03);
-    f.scanner().handle_button(1, true);  // activate
-    CHECK(!f.vk.pressed.empty() || f.keyboard->layout() != nullptr);  // a key or a button was activated
+    CHECK(c->key() == first);            // no tick yet
+    f.scanner().handle_button(1, true);  // activate it
+    CHECK_EQ(f.vk.pressed.size(), 1u);
     CHECK(f.scanned().empty());
+    CHECK(f.scanner().chunker()->is_reset());
+    // with the timer: it moves, and the next press again starts a scan
+    f.scanner().handle_button(1, true);
+    pump(0.05);
+    CHECK_EQ(f.scanned().size(), 1u);
+}
+
+TEST(chunker_counts_cycles_on_a_level_of_one)
+{
+    ScanFixture f("Overscan");
+    Chunker one(Chunker::Kind::Flat);
+    one.chunk({f.scanner().chunker()->key()});
+    one.next();
+    CHECK_EQ(one.cycles, 1);
+    one.previous();
+    CHECK_EQ(one.cycles, 2);
+}
+
+TEST(user_scan_enters_a_group_after_a_quick_tap)
+{
+    ScanFixture f("Autoscan");
+    f.settings.scanner_user_scan = true;
+    f.keyboard->apply_scanner_settings();
+    Chunker* c = f.scanner().chunker();
+    f.scanner().handle_button(1, true);  // the first group lights up
+    f.scanner().handle_button(1, false); // released before the first tick
+    CHECK(!c->can_ascend());
+    f.scanner().handle_button(1, true);  // enters that group
+    CHECK(c->can_ascend());
+    f.scanner().handle_button(1, false);
+}
+
+TEST(bindings_of_other_modes_are_ignored)
+{
+    // default bindings: button 1 steps, button 3 activates
+    ScanFixture directed("Directed");
+    Key* start = directed.scanner().chunker()->key();
+    directed.scanner().handle_button(1, true);  // Step: Directed has none
+    CHECK(directed.vk.pressed.empty());
+    CHECK(directed.scanner().chunker()->key() == start);
+    directed.scanner().handle_button(3, true);  // Activate
+    CHECK_EQ(directed.vk.pressed.size(), 1u);
+    CHECK_EQ(directed.scanned().size(), 1u);  // highlighted again afterwards
+
+    ScanFixture autoscan("Autoscan");
+    autoscan.scanner().handle_button(3, true);  // Activate: Autoscan only steps
+    pump(0.05);
+    CHECK(autoscan.scanned().empty());
+}
+
+TEST(stepscan_shows_the_position_after_the_flash)
+{
+    ScanFixture f("Stepscan");
+    f.settings.scanner_feedback_flash = true;
+    for (int i = 0; i < 6 && f.vk.pressed.empty(); ++i) {
+        f.scanner().handle_button(3, true);
+        pump(Scanner::ACTIVATION_FLASH_INTERVAL * (Scanner::ACTIVATION_FLASH_COUNT + 2));
+    }
+    CHECK(!f.vk.pressed.empty());
+    CHECK_EQ(f.scanned().size(), 1u);
 }

@@ -211,7 +211,7 @@ void Chunker::next()
     if (length_ <= 0)
         return;
     const int n = (index_ + 1) % length_;
-    if (n < index_)
+    if (n <= index_)  // wrapped, also on a level of one
         ++cycles;
     index_ = n;
 }
@@ -221,7 +221,7 @@ void Chunker::previous()
     if (length_ <= 0)
         return;
     const int p = (index_ - 1 + length_) % length_;
-    if (p > index_)
+    if (p >= index_)
         ++cycles;
     index_ = p;
 }
@@ -381,6 +381,7 @@ void Scanner::start(double interval)
 void Scanner::reset()
 {
     stop();
+    paused_ = false;
     if (chunker_)
         redraw(chunker_->highlight_all(false));
 }
@@ -403,17 +404,18 @@ void Scanner::init_position()
     }
 }
 
-void Scanner::activate()
+void Scanner::activate(Key* key)
 {
-    Key* key = chunker_ ? chunker_->key() : nullptr;
     if (!key)
         return;
+    paused_ = false;
     auto fire = [this, key] {
         key->scanned = false;
         const KeyEvent ev{1, EventType::Click, false};
         keyboard_.key_down(key, nullptr, ev);
         keyboard_.key_up(key, nullptr, ev);
         update_layer();  // keys may have changed (layers, suggestions)
+        restore_highlight();
     };
     if (keyboard_.settings().scanner_feedback_flash) {
         flash_ = ACTIVATION_FLASH_COUNT;
@@ -434,12 +436,24 @@ void Scanner::activate()
     }
 }
 
+void Scanner::restore_highlight()
+{
+    // The modes that always show a position show it again after the flash.
+    if (chunker_ && !chunker_->empty() && (mode_ == ScanMode::Stepscan || mode_ == ScanMode::Directed))
+        redraw(chunker_->highlight(true));
+}
+
 ScanAction Scanner::map_action(int detail, bool pressed, bool is_key) const
 {
     const Settings& s = keyboard_.settings();
     const auto& map = is_key ? s.scanner_device_key_map : s.scanner_device_button_map;
     const auto it = map.find(detail);
     if (it == map.end())
+        return ScanAction::Unhandled;
+    // Only bindings of actions this mode has count; the dialog hides the others.
+    const auto supported = supported_scan_actions(mode_);
+    const auto bound = static_cast<ScanAction>(it->second);
+    if (std::find(supported.begin(), supported.end(), bound) == supported.end())
         return ScanAction::Unhandled;
     switch (mode_) {
     case ScanMode::Autoscan:
@@ -449,7 +463,7 @@ ScanAction Scanner::map_action(int detail, bool pressed, bool is_key) const
     case ScanMode::Overscan:
         return pressed ? ScanAction::Step : ScanAction::Unhandled;
     default:
-        return pressed ? static_cast<ScanAction>(std::clamp(it->second, 0, 5)) : ScanAction::Unhandled;
+        return pressed ? bound : ScanAction::Unhandled;
     }
 }
 
@@ -489,15 +503,18 @@ void Scanner::do_action(ScanAction action)
     if (!chunker_ || chunker_->empty())
         return;
     const Settings& s = keyboard_.settings();
+    // Activation may replace the chunker: every branch is done with it
+    // before activate().
     Chunker& c = *chunker_;
     switch (mode_) {
     case ScanMode::Autoscan:
         if (user_scan_) {  // the scanner moves only while the switch is down
             if (action == ScanAction::StepStart) {
-                if (!c.is_reset()) {
+                if (paused_) {  // every press but the first of a scan
                     redraw(c.highlight(false));
                     c.descend();
                 }
+                paused_ = false;
                 redraw(c.highlight(true));
                 start(s.scanner_interval);
             }
@@ -505,8 +522,12 @@ void Scanner::do_action(ScanAction action)
                 stop();
                 if (!c.can_descend()) {
                     redraw(c.highlight(false));
-                    activate();
+                    Key* key = c.key();
                     c.reset();
+                    activate(key);
+                }
+                else {
+                    paused_ = true;
                 }
             }
             break;
@@ -523,8 +544,9 @@ void Scanner::do_action(ScanAction action)
                 start(s.scanner_interval);
             }
             else {
-                activate();
+                Key* key = c.key();
                 c.reset();
+                activate(key);
             }
         }
         break;
@@ -539,8 +561,9 @@ void Scanner::do_action(ScanAction action)
         else if (step_ >= 0) {
             stop();
             redraw(c.highlight(false));
-            activate();
+            Key* key = c.key();
             c.reset();
+            activate(key);
         }
         else {
             step_ = s.scanner_backtrack;
@@ -560,12 +583,14 @@ void Scanner::do_action(ScanAction action)
                 redraw(c.highlight(true));
         }
         else {
+            // Onboard swaps the switches on every press of Activate, also
+            // when it enters a group: the user alternates between them.
             redraw(c.highlight(false));
             swapped_ = !swapped_;
             if (c.descend())
                 redraw(c.highlight(true));
             else
-                activate();
+                activate(c.key());
         }
         break;
 
@@ -576,7 +601,11 @@ void Scanner::do_action(ScanAction action)
         case ScanAction::Right: c.next(); break;
         case ScanAction::Up: c.up(); break;
         case ScanAction::Down: c.down(); break;
-        default: activate(); break;
+        case ScanAction::Activate:
+            redraw(keys);
+            activate(c.key());  // highlights again when it is done
+            return;
+        default: break;
         }
         for (Key* k : c.highlight(true))
             keys.push_back(k);

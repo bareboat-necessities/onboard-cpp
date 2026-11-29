@@ -107,7 +107,10 @@ private:
     void stop() { timer_.stop(); }
     bool running() const { return timer_.is_running(); }
     void init_position();
-    void activate();
+    /// Sends the key; the chunker may be replaced afterwards, so callers
+    /// finish with the old one first.
+    void activate(Key* key);
+    void restore_highlight();
     void reset();
     void redraw(const std::vector<Key*>& keys);
     int max_cycles() const;
@@ -121,6 +124,8 @@ private:
     Timer timer_;
     Timer activation_timer_;
     int flash_ = 0;
+    // user scan: released on a group, the next press enters it
+    bool paused_ = false;
     // overscan
     int step_ = -1;
     bool fast_ = true;

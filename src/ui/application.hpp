@@ -84,6 +84,8 @@ public:
     /// The scanner dialog learning a switch: gets the next switch press
     /// (X button number or keycode) instead of the scanner.
     std::function<void(int detail, bool is_button)> switch_capture;
+    /// The open switch device for scanning, if any.
+    const SwitchDevice* switch_device() const { return switch_device_.get(); }
 
 private:
     bool load_theme();
@@ -92,6 +94,7 @@ private:
     void init_click_simulator();
     void update_typing_assistance();
     void update_scanner();
+    void update_switch_device();
     void update_hover_click();
     void update_status_icon();
     static void on_keys_changed(GdkKeymap* keymap, gpointer self);
@@ -118,7 +121,8 @@ private:
     std::unique_ptr<HoverClick> hover_click_;
     std::unique_ptr<StatusIcon> status_icon_;
     std::string status_icon_provider_;
-    std::string switch_device_key_;  // name + detach of the open device
+    std::string switch_device_key_;  // id + detach of the wanted device
+    Timer switch_retry_timer_;       // until the switch device is there
     Timer reload_timer_;
     Timer save_timer_;
     gulong keys_changed_id_ = 0;

@@ -67,6 +67,13 @@ void read_string(GKeyFile* kf, const char* group, const char* key, std::string& 
         out = std::string(trim(*s));
 }
 
+/// As written: device names may end in spaces.
+void read_string_untrimmed(GKeyFile* kf, const char* group, const char* key, std::string& out)
+{
+    if (auto s = get_string(kf, group, key))
+        out = *s;
+}
+
 std::string fmt_double(double v)
 {
     // locale independent
@@ -74,15 +81,23 @@ std::string fmt_double(double v)
     return g_ascii_formatd(buf, sizeof(buf), "%.3g", v);
 }
 
-void read_list(GKeyFile* kf, const char* group, const char* key, std::vector<std::string>& out)
+/// False if the key is missing or can't be decoded; 'out' is left alone then.
+bool read_list(GKeyFile* kf, const char* group, const char* key, std::vector<std::string>& out)
 {
     if (!g_key_file_has_key(kf, group, key, nullptr))
-        return;
+        return false;
     gsize n = 0;
-    if (gchar** v = g_key_file_get_string_list(kf, group, key, &n, nullptr)) {
-        out.assign(v, v + n);
+    GError* error = nullptr;
+    gchar** v = g_key_file_get_string_list(kf, group, key, &n, &error);
+    if (error) {
+        OB_WARN(LOG, "ignoring [", group, "] ", key, ": ", error->message);
+        g_error_free(error);
         g_strfreev(v);
+        return false;
     }
+    out.assign(v, v + n);  // an empty list is a valid one
+    g_strfreev(v);
+    return true;
 }
 
 void write_list(GKeyFile* kf, const char* group, const char* key, const std::vector<std::string>& v)
@@ -97,9 +112,8 @@ void write_list(GKeyFile* kf, const char* group, const char* key, const std::vec
 void read_int_map(GKeyFile* kf, const char* group, const char* key, std::map<int, int>& out)
 {
     std::vector<std::string> items;
-    if (!g_key_file_has_key(kf, group, key, nullptr))
-        return;
-    read_list(kf, group, key, items);
+    if (!read_list(kf, group, key, items))
+        return;  // keep the bindings rather than losing them to a typo
     out.clear();
     for (const auto& item : items) {
         const auto colon = item.find(':');
@@ -282,7 +296,7 @@ void Config::load_file(const fs::path& file)
     read_int(k, "scanner", "backtrack", s.scanner_backtrack);
     read_bool(k, "scanner", "user-scan", s.scanner_user_scan);
     read_bool(k, "scanner", "alternate", s.scanner_alternate);
-    read_string(k, "scanner", "device-name", s.scanner_device_name);
+    read_string_untrimmed(k, "scanner", "device-name", s.scanner_device_name);
     read_bool(k, "scanner", "device-detach", s.scanner_device_detach);
     read_int_map(k, "scanner", "device-key-map", s.scanner_device_key_map);
     read_int_map(k, "scanner", "device-button-map", s.scanner_device_button_map);

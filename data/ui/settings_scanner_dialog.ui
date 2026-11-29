@@ -535,7 +535,7 @@
                   <object class="GtkComboBox" id="input_device_combo">
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
-                    <property name="id_column">1</property>
+                    <property name="id_column">3</property>
                     <child>
                       <object class="GtkCellRendererPixbuf" id="input_device_icon_renderer"/>
                     </child>
@@ -590,7 +590,7 @@
                         <child>
                           <object class="GtkTreeViewColumn" id="column_action">
                             <property name="resizable">True</property>
-                            <property name="title">Action</property>
+                            <property name="title" translatable="yes">Action</property>
                             <property name="expand">True</property>
                             <child>
                               <object class="GtkCellRendererText" id="renderer_action"/>
@@ -606,7 +606,7 @@
                             <property name="resizable">True</property>
                             <property name="sizing">fixed</property>
                             <property name="fixed_width">86</property>
-                            <property name="title">Mapping</property>
+                            <property name="title" translatable="yes">Mapping</property>
                           </object>
                         </child>
                       </object>

@@ -340,16 +340,24 @@ void Application::update_hover_click()
 
 void Application::update_scanner()
 {
-    const Settings& s = settings();
     keyboard_->apply_scanner_settings();
+    update_switch_device();
+}
+
+void Application::update_switch_device()
+{
+    const Settings& s = settings();
     const bool want_device = s.scanner_enabled && s.scanner_device_name != "Default";
     const std::string key = want_device ? s.scanner_device_name + (s.scanner_device_detach ? ":detach" : "") : "";
-    if (key == switch_device_key_)
+    if (key == switch_device_key_ && (!want_device || (switch_device_ && switch_device_->is_connected())))
         return;
     switch_device_.reset();
     switch_device_key_ = key;
-    if (!want_device)
+    if (!want_device) {
+        switch_retry_timer_.stop();
         return;
+    }
+    const bool retrying = switch_retry_timer_.is_running();
     switch_device_ = SwitchDevice::open(s.scanner_device_name, s.scanner_device_detach,
                                         [this](int detail, bool pressed, bool is_button) {
                                             if (switch_capture) {
@@ -363,7 +371,17 @@ void Application::update_scanner()
                                                 else
                                                     sc->handle_key(detail, pressed);
                                             }
-                                        });
+                                        },
+                                        retrying);
+    if (switch_device_)
+        switch_device_->on_gone = [this] { update_switch_device(); };  // unplugged: wait for it
+    // Not plugged in (yet), unplugged, or another program grabbed it: look
+    // again now and then.
+    if (!switch_device_ && !switch_retry_timer_.is_running())
+        switch_retry_timer_.start(3.0, [this] {
+            update_switch_device();
+            return !switch_device_ && !switch_device_key_.empty();
+        });
 }
 
 void Application::update_typing_assistance()

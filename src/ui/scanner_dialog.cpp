@@ -9,6 +9,7 @@
 #include "core/scanner.hpp"
 #include "platform/switch_device.hpp"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,7 +21,7 @@ constexpr std::string_view LOG = "ScannerDialog";
 const char* tr(const char* s) { return g_dgettext("onboard", s); }
 
 enum MapCol { COL_NAME, COL_ACTION, COL_BUTTON, COL_KEY, COL_VISIBLE, COL_WEIGHT };
-enum DevCol { DEV_ICON, DEV_NAME, DEV_POINTER };
+enum DevCol { DEV_ICON, DEV_NAME, DEV_POINTER, DEV_ID };
 
 const char* action_name(ScanAction a)
 {
@@ -58,6 +59,7 @@ public:
             gtk_combo_box_set_active(GTK_COMBO_BOX(combo), static_cast<int>(scan_mode_from_string(s.scanner_mode)));
             g_signal_connect(combo, "changed", G_CALLBACK(+[](GtkComboBox* c, gpointer d) {
                                  auto* self = static_cast<ScannerDialog*>(d);
+                                 self->stop_capture();  // its action may not exist in the new mode
                                  const int mode = gtk_combo_box_get_active(c);
                                  self->app_.settings().scanner_mode = to_string(static_cast<ScanMode>(mode));
                                  self->update_mode_page();
@@ -172,20 +174,31 @@ private:
         GtkWidget* combo = w("input_device_combo");
         if (!combo)
             return;
-        GtkListStore* store = gtk_list_store_new(3, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN);
-        auto add = [&](const char* icon, const std::string& name, bool pointer) {
+        const Settings& s = app_.settings();
+        GtkListStore* store = gtk_list_store_new(4, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_BOOLEAN, G_TYPE_STRING);
+        auto add = [&](const char* icon, const std::string& name, bool buttons, const std::string& id) {
             GtkTreeIter it;
             gtk_list_store_append(store, &it);
-            gtk_list_store_set(store, &it, DEV_ICON, icon, DEV_NAME, name.c_str(), DEV_POINTER, pointer, -1);
+            gtk_list_store_set(store, &it, DEV_ICON, icon, DEV_NAME, name.c_str(), DEV_POINTER, buttons, DEV_ID,
+                               id.c_str(), -1);
         };
-        add("input-mouse", "Default", true);
+        add("input-mouse", "Default", true, "Default");
         const auto devices = list_input_devices();
+        bool selected_found = s.scanner_device_name == "Default";
         for (const auto& d : devices)
-            if (d.is_pointer)
-                add("input-mouse", d.name, true);
+            if (d.has_buttons)
+                add(d.is_mouse ? "input-mouse" : "input-gaming", d.id, true, d.id);
         for (const auto& d : devices)
-            if (!d.is_pointer)
-                add("input-keyboard", d.name, false);
+            if (!d.has_buttons)
+                add("input-keyboard", d.id, false, d.id);
+        for (const auto& d : devices)
+            selected_found = selected_found || d.id == s.scanner_device_name || d.name == s.scanner_device_name;
+        if (!selected_found) {
+            // keep showing the chosen switch while it's unplugged
+            const bool buttons = !s.scanner_device_button_map.empty() || s.scanner_device_key_map.empty();
+            add("dialog-warning", s.scanner_device_name + " " + tr("(not connected)"), buttons,
+                s.scanner_device_name);
+        }
         gtk_combo_box_set_model(GTK_COMBO_BOX(combo), GTK_TREE_MODEL(store));
         g_object_unref(store);
         if (GObject* r = gtk_builder_get_object(builder_, "input_device_icon_renderer"))
@@ -193,12 +206,18 @@ private:
                                            nullptr);
         if (GObject* r = gtk_builder_get_object(builder_, "input_device_text_renderer"))
             gtk_cell_layout_set_attributes(GTK_CELL_LAYOUT(combo), GTK_CELL_RENDERER(r), "text", DEV_NAME, nullptr);
-        if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), app_.settings().scanner_device_name.c_str()))
-            gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
+        gtk_combo_box_set_id_column(GTK_COMBO_BOX(combo), DEV_ID);
+        if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), s.scanner_device_name.c_str())) {
+            // a name from older settings
+            for (const auto& d : devices)
+                if (d.name == s.scanner_device_name && gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), d.id.c_str()))
+                    break;
+        }
         update_pointer_selected();
         g_signal_connect(combo, "changed", G_CALLBACK(+[](GtkComboBox* c, gpointer d) {
                              auto* self = static_cast<ScannerDialog*>(d);
                              if (const gchar* id = gtk_combo_box_get_active_id(c)) {
+                                 self->stop_capture();
                                  Settings& s = self->app_.settings();
                                  s.scanner_device_name = id;
                                  s.scanner_device_detach = false;
@@ -233,6 +252,8 @@ private:
         if (GtkWidget* cb = w("device_detach"))
             gtk_widget_set_sensitive(cb, app_.settings().scanner_device_name != "Default");
     }
+
+    bool default_device() const { return app_.settings().scanner_device_name == "Default"; }
 
     // --- mapping --------------------------------------------------------------------
 
@@ -281,9 +302,11 @@ private:
         gtk_widget_add_events(view, GDK_BUTTON_PRESS_MASK | GDK_KEY_PRESS_MASK);
         g_signal_connect(view, "button-press-event", G_CALLBACK(+[](GtkWidget*, GdkEventButton* ev, gpointer d) -> gboolean {
                              auto* self = static_cast<ScannerDialog*>(d);
-                             if (!self->capturing_ || ev->type != GDK_BUTTON_PRESS || !self->pointer_selected_)
+                             if (!self->capturing_ || ev->type != GDK_BUTTON_PRESS)
                                  return FALSE;
-                             self->captured(static_cast<int>(ev->button), true);
+                             // a switch device's presses come from the device itself
+                             if (self->default_device())
+                                 self->captured(static_cast<int>(ev->button), true);
                              return TRUE;
                          }),
                          this);
@@ -298,7 +321,7 @@ private:
                                  self->clear_mapping(self->capture_action_);
                                  self->stop_capture();
                              }
-                             else if (!self->pointer_selected_) {
+                             else if (self->default_device() && !self->pointer_selected_) {
                                  self->captured(ev->hardware_keycode, false);
                              }
                              return TRUE;
@@ -352,6 +375,19 @@ private:
         capturing_ = true;
         capture_action_ = action;
         app_.switch_capture = [this](int detail, bool is_button) { captured(detail, is_button); };
+        // Without scanning running, read the chosen device here (shared:
+        // Escape still works when the switch is a keyboard).
+        const Settings& s = app_.settings();
+        const SwitchDevice* running = app_.switch_device();
+        if (!default_device() && !(running && running->is_connected())) {
+            capture_device_ = SwitchDevice::open(s.scanner_device_name, false,
+                                                 [this](int detail, bool pressed, bool is_button) {
+                                                     if (pressed)
+                                                         captured(detail, is_button);
+                                                 });
+            if (!capture_device_)
+                OB_INFO(LOG, "can't read '", s.scanner_device_name, "' to learn its switches");
+        }
         if (GtkWidget* view = w("device_mapping")) {
             gtk_widget_grab_focus(view);
             gtk_widget_queue_draw(view);
@@ -362,6 +398,14 @@ private:
     {
         capturing_ = false;
         app_.switch_capture = nullptr;
+        // not from inside its own handler: captured() runs there
+        if (capture_device_)
+            g_idle_add_full(G_PRIORITY_DEFAULT,
+                            +[](gpointer d) -> gboolean {
+                                delete static_cast<SwitchDevice*>(d);
+                                return G_SOURCE_REMOVE;
+                            },
+                            capture_device_.release(), nullptr);
         if (GtkWidget* view = w("device_mapping"))
             gtk_widget_queue_draw(view);
     }
@@ -378,7 +422,7 @@ private:
     void captured(int detail, bool is_button)
     {
         if (!capturing_ || is_button != pointer_selected_)
-            return;
+            return;  // the scanner wouldn't look it up in the map shown
         Settings& s = app_.settings();
         auto& map = is_button ? s.scanner_device_button_map : s.scanner_device_key_map;
         // one switch per action and one action per switch
@@ -391,7 +435,7 @@ private:
     }
 
 public:
-    ~ScannerDialog() { app_.switch_capture = nullptr; }
+    ~ScannerDialog() { app_.switch_capture = nullptr; }  // capture_device_ closes with us
 
 private:
     Application& app_;
@@ -400,6 +444,7 @@ private:
     bool pointer_selected_ = true;
     bool capturing_ = false;
     int capture_action_ = 0;
+    std::unique_ptr<SwitchDevice> capture_device_;  // learning switches while not scanning
     bool syncing_ = false;
 };
 

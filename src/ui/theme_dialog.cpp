@@ -363,16 +363,36 @@ private:
             theme_.color_scheme_basename = candidate;
             fill_color_schemes();
         }
-        else if (!scheme_backups_.contains(scheme_->filename().string())) {
+        else if (!scheme_backups_.contains(scheme_->filename().string()) &&
+                 std::find(created_schemes_.begin(), created_schemes_.end(), scheme_->filename()) ==
+                     created_schemes_.end()) {
+            // a custom scheme from before: Revert restores it
             if (auto content = read_file(scheme_->filename()))
                 scheme_backups_[scheme_->filename().string()] = *content;
         }
+        ColorScheme before = scheme_->clone();
         if (element == "background")
             scheme_->set_layer_fill_rgba(0, rgba);
         else
             scheme_->set_default_key_rgba(element, state_for(state_id), rgba);
-        scheme_->save(scheme_->filename(), scheme_->name());
+        if (!scheme_->save(scheme_->filename(), scheme_->name())) {
+            scheme_ = std::move(before);
+            update_color_buttons();
+            show_error(std::string(tr("Saving the colors failed:")) + " " + scheme_->filename().string());
+            return;
+        }
+        update_color_buttons();  // states that inherit this color show it too
         changed();
+    }
+
+    void show_error(const std::string& message)
+    {
+        OB_WARN(LOG, message);
+        GtkWidget* dialog = w("customize_theme_dialog");
+        GtkWidget* md = gtk_message_dialog_new(dialog ? GTK_WINDOW(dialog) : nullptr, GTK_DIALOG_MODAL,
+                                               GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE, "%s", message.c_str());
+        gtk_dialog_run(GTK_DIALOG(md));
+        gtk_widget_destroy(md);
     }
 
     // --- font attributes ------------------------------------------------------------

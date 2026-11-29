@@ -19,6 +19,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 
 using namespace onboard;
 using onboard::UsKeymap;
@@ -376,5 +377,37 @@ TEST(color_scheme_edit_and_save)
     CHECK(bg.b > 0.99 && std::abs(bg.a - 0.8) < 0.01);
     // the rest survives: other layers and key groups
     CHECK(loaded->layer_fill_rgba(1) == cs->layer_fill_rgba(1));
+    fs::remove(file);
+}
+
+TEST(color_scheme_normal_edit_with_explicit_states)
+{
+    // normal fill spelled out with false states, before a partial rule
+    const fs::path file = fs::path(g_get_tmp_dir()) / ("onboard-cpp-test-" + std::to_string(getpid()) + "-n.colors");
+    std::ofstream(file) << R"(<?xml version="1.0"?>
+<color_scheme name="T" format="2.0">
+  <key_group>
+    <color element="fill" pressed="false" active="false" locked="false" scanned="false" hover="false" rgb="#111111"/>
+    <color element="fill" active="true" rgb="#222222"/>
+    <color element="label" pressed="false" rgb="#333333"/>
+  </key_group>
+</color_scheme>
+)";
+    auto cs = ColorScheme::load(file);
+    CHECK(cs.has_value());
+    const KeyState normal{{"pressed", false}, {"active", false}, {"locked", false}, {"scanned", false}, {"hover", false}};
+    const KeyState active{{"pressed", false}, {"active", true}, {"locked", false}, {"scanned", false}, {"hover", false}};
+    cs->set_default_key_rgba("fill", {}, Rgba{1.0, 0.0, 0.0, 1.0});
+    CHECK(cs->default_key_rgba("fill", normal).r > 0.99);
+    CHECK(std::abs(cs->default_key_rgba("fill", active).r - 0x22 / 255.0) < 0.01);
+    // the partial label rule also colors active keys: they keep their color
+    const Rgba active_label = cs->default_key_rgba("label", active);
+    cs->set_default_key_rgba("label", {}, Rgba{0.0, 1.0, 0.0, 1.0});
+    CHECK(cs->default_key_rgba("label", normal).g > 0.99);
+    CHECK(cs->default_key_rgba("label", active) == active_label);
+    // no rule for Locked: the renderer's default (red), not the normal fill's
+    const KeyState locked{{"pressed", false}, {"active", false}, {"locked", true}, {"scanned", false}, {"hover", false}};
+    const Rgba l = cs->default_key_rgba("fill", locked);
+    CHECK(l.r > 0.99 && l.g < 0.01 && l.b < 0.01);
     fs::remove(file);
 }

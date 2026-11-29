@@ -664,16 +664,12 @@ void write_node(pugi::xml_node parent, const Node& n)
 
 Rgba ColorScheme::default_key_rgba(std::string_view element, const KeyState& state) const
 {
-    std::optional<std::array<double, 3>> rgb;
-    std::optional<double> opacity;
-    if (const Node* group = default_key_group())
-        std::tie(rgb, opacity) = group->find_element_color(element, state);
-    Rgba fallback = element == "fill" ? Rgba{0.9, 0.85, 0.7, 1.0} : Rgba{0.0, 0.0, 0.0, 1.0};
-    if (rgb)
-        fallback = {(*rgb)[0], (*rgb)[1], (*rgb)[2], fallback.a};
-    if (opacity)
-        fallback.a = *opacity;
-    return fallback;
+    // as the renderer colors an ordinary key in this state, defaults included
+    ColorQuery q;
+    q.state = state;
+    if (!root_)
+        return key_default_rgba(q, element);
+    return key_rgba(q, element);
 }
 
 void ColorScheme::set_default_key_rgba(const std::string& element, KeyState state, const Rgba& rgba)
@@ -692,15 +688,48 @@ void ColorScheme::set_default_key_rgba(const std::string& element, KeyState stat
     }
     // Label and border colors treat unspecified states as wildcards: make
     // the editor's state rules mutually exclusive.
+    static constexpr const char* EDITOR_STATES[] = {"pressed", "active", "locked", "scanned", "hover"};
     if (!state.empty())
-        for (const char* name : {"pressed", "active", "locked", "scanned", "hover"})
+        for (const char* name : EDITOR_STATES)
             state.try_emplace(name, false);
     Node* color = nullptr;
-    for (const auto& item : group->items)
-        if (item->kind == Kind::Color && item->element == element && item->state == state) {
-            color = item.get();
+    if (state.empty()) {
+        // Normal: change the rule normal keys take their color from, which
+        // may spell out the states as false.
+        auto all_false = [](const KeyState& st) {
+            return std::none_of(st.begin(), st.end(), [](const auto& kv) { return kv.second; });
+        };
+        for (auto it = group->items.begin(); it != group->items.end(); ++it) {
+            Node& item = **it;
+            if (item.kind != Kind::Color || item.element != element || !all_false(item.state))
+                continue;
+            const bool only_normal = std::all_of(std::begin(EDITOR_STATES), std::end(EDITOR_STATES),
+                                                 [&](const char* n) { return item.state.contains(n); });
+            if (item.state.empty() || only_normal) {
+                color = &item;
+            }
+            else {
+                // e.g. pressed="false" colors active keys too: a rule for
+                // normal keys alone goes first
+                auto c = std::make_unique<Node>();
+                c->kind = Kind::Color;
+                c->element = element;
+                for (const char* name : EDITOR_STATES)
+                    c->state[name] = false;
+                c->parent = group;
+                color = c.get();
+                group->items.insert(it, std::move(c));
+            }
             break;
         }
+    }
+    else {
+        for (const auto& item : group->items)
+            if (item->kind == Kind::Color && item->element == element && item->state == state) {
+                color = item.get();
+                break;
+            }
+    }
     if (!color) {
         auto c = std::make_unique<Node>();
         c->kind = Kind::Color;

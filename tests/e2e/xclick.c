@@ -13,9 +13,11 @@ int main(int argc, char** argv)
 {
     Display* d = XOpenDisplay(NULL);
     if (!d || argc < 3) return 1;
-    if (strcmp(argv[1], "move") == 0 && argc >= 4) {
+    if (strcmp(argv[1], "move") == 0) {
+        if (argc < 4) return 1;  /* not a click at (0, y) */
         XTestFakeMotionEvent(d, -1, atoi(argv[2]), atoi(argv[3]), 0);
-    } else if ((strcmp(argv[1], "drag") == 0 || strcmp(argv[1], "swipe") == 0) && argc >= 6) {
+    } else if (strcmp(argv[1], "drag") == 0 || strcmp(argv[1], "swipe") == 0) {
+        if (argc < 6) return 1;
         XTestFakeMotionEvent(d, -1, atoi(argv[2]), atoi(argv[3]), 0);
         XTestFakeButtonEvent(d, 1, True, 0);
         XSync(d, False);

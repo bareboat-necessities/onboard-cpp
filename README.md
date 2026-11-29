@@ -111,21 +111,31 @@ gdbus call --session --dest org.onboard.Onboard \
 
 Settings are stored in `~/.config/onboard-cpp/onboard-cpp.conf`, defaults
 can be placed in `/etc/onboard-cpp/onboard-cpp.conf` (same format; useful for
-images and kiosk setups):
+images and kiosk setups). Comments go on lines of their own; anything after
+`=` is part of the value:
 
 ```ini
 [main]
-layout=Compact            # name from --list-layouts, or a path
-theme=Nightshade          # name from --list-themes, or a path
+# layout: name from --list-layouts, or a path
+layout=Compact
+# theme: name from --list-themes, or a path
+theme=Nightshade
 start-hidden=false
+show-status-icon=true
+# status-icon-provider: auto, AppIndicator, GtkStatusIcon
+status-icon-provider=auto
 
 [keyboard]
-key-synth=auto            # auto, xtest, uinput
-sticky-key-behavior=all=cycle   # cycle, dblclick, latch, lock, push
+# key-synth: auto, xtest, uinput
+key-synth=auto
+# sticky-key-behavior: cycle, dblclick, latch, lock, push
+sticky-key-behavior=all=cycle
 long-press-delay=0.5
 touch-feedback-enabled=false
-physical-layout=auto      # auto, ansi, iso
-show-click-buttons=false  # click helper column
+# physical-layout: auto, ansi, iso
+physical-layout=auto
+# show-click-buttons: click helper column
+show-click-buttons=false
 
 [window]
 docking-enabled=false
@@ -134,16 +144,20 @@ dock-expand=true
 docking-shrink-workarea=true
 force-to-top=false
 keep-aspect-ratio=false
-window-state-sticky=true  # show on all workspaces
-transparency=0            # percent
+# window-state-sticky: show on all workspaces
+window-state-sticky=true
+# transparency: percent
+transparency=0
 enable-inactive-transparency=false
-inactive-transparency=50  # percent, after inactive-transparency-delay seconds
+# inactive-transparency: percent, after inactive-transparency-delay seconds
+inactive-transparency=50
 
 [icon-palette]
 enabled=true
 
 [auto-show]
-enabled=false             # needs the AT-SPI accessibility bus
+# enabled: needs the AT-SPI accessibility bus
+enabled=false
 
 [word-suggestions]
 enabled=false
@@ -153,25 +167,25 @@ max-word-choices=5
 wordlist-buttons=previous-predictions;next-predictions;language;hide;
 
 [typing-assistance]
-active-language=          # e.g. de_DE; empty: the system language
-spell-check-backend=hunspell   # hunspell, aspell
+# active-language: e.g. de_DE; empty: the system language
+active-language=
+# spell-check-backend: hunspell, aspell
+spell-check-backend=hunspell
 auto-capitalization=false
 auto-correction=false
 
 [scanner]
 enabled=false
-mode=Autoscan             # Autoscan, Overscan, Stepscan, Directed
+# mode: Autoscan, Overscan, Stepscan, Directed
+mode=Autoscan
 interval=1.2
-device-name=Default       # Default: the pointer on the keyboard
+# device-name: Default: the pointer on the keyboard
+device-name=Default
 
 [universal-access]
 hover-click-enabled=false
 hover-click-delay=1.2
 hover-click-motion-threshold=10
-
-[main]
-show-status-icon=true
-status-icon-provider=auto       # auto, AppIndicator, GtkStatusIcon
 
 [snippets]
 0=Hi|Hello world

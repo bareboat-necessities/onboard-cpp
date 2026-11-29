@@ -85,6 +85,8 @@ struct Settings {
 
     // [auto-show]
     bool auto_show_enabled = false;
+    bool auto_show_hide_on_key_press = true;            // typing on a real keyboard hides it
+    double auto_show_hide_on_key_press_pause = 1800.0;  // seconds without auto-show after; -1: until shown
 
     // [typing-assistance]
     std::string active_language;  // "" = system default

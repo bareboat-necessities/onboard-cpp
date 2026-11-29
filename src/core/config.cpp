@@ -267,6 +267,8 @@ void Config::load_file(const fs::path& file)
     read_int(k, "icon-palette", "size", s.icon_palette_size);
 
     read_bool(k, "auto-show", "enabled", s.auto_show_enabled);
+    read_bool(k, "auto-show", "hide-on-key-press", s.auto_show_hide_on_key_press);
+    read_double(k, "auto-show", "hide-on-key-press-pause", s.auto_show_hide_on_key_press_pause);
 
     read_string(k, "typing-assistance", "active-language", s.active_language);
     read_list(k, "typing-assistance", "recent-languages", s.recent_languages);
@@ -403,6 +405,10 @@ bool Config::save() const
     g_key_file_set_integer(k, "icon-palette", "size", s.icon_palette_size);
 
     g_key_file_set_boolean(k, "auto-show", "enabled", s.auto_show_enabled);
+    g_key_file_set_boolean(k, "auto-show", "hide-on-key-press", s.auto_show_hide_on_key_press);
+    gchar pause[G_ASCII_DTOSTR_BUF_SIZE];  // whole seconds: "1800", not "1.8e+03"
+    g_key_file_set_string(k, "auto-show", "hide-on-key-press-pause",
+                          g_ascii_formatd(pause, sizeof(pause), "%g", s.auto_show_hide_on_key_press_pause));
 
     g_key_file_set_string(k, "typing-assistance", "active-language", s.active_language.c_str());
     write_list(k, "typing-assistance", "recent-languages", s.recent_languages);

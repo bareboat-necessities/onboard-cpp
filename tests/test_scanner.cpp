@@ -6,6 +6,7 @@
 #include "core/keyboard.hpp"
 #include "core/layout_loader.hpp"
 #include "core/log.hpp"
+#include "core/auto_show_pause.hpp"
 #include "core/scanner.hpp"
 #include "core/us_keymap.hpp"
 #include "test.hpp"
@@ -249,4 +250,30 @@ TEST(stepscan_shows_the_position_after_the_flash)
     }
     CHECK(!f.vk.pressed.empty());
     CHECK_EQ(f.scanned().size(), 1u);
+}
+
+TEST(auto_show_pause_after_physical_keys)
+{
+    AutoShowPause p;
+    CHECK(!p.is_paused());
+    // generous times: emulated CI builds are slow
+    CHECK(p.on_physical_key(1.0));   // the first key hides the keyboard
+    CHECK(p.is_paused());
+    CHECK(!p.on_physical_key(1.0));  // further keys only extend the pause
+    pump(0.3);
+    CHECK(!p.on_physical_key(1.0));  // extended: paused until 1.3 s
+    pump(0.8);
+    CHECK(p.is_paused());
+    pump(0.8);
+    CHECK(!p.is_paused());           // over
+
+    CHECK(p.on_physical_key(-1));     // until shown by hand
+    pump(0.05);
+    CHECK(p.is_paused());
+    p.resume();
+    CHECK(!p.is_paused());
+
+    CHECK(p.on_physical_key(0));      // "never": hide on every key, no pause
+    CHECK(!p.is_paused());
+    CHECK(p.on_physical_key(0));
 }

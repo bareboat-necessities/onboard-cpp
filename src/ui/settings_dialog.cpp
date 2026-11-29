@@ -12,9 +12,11 @@
 #include "core/layout_loader.hpp"
 #include "core/log.hpp"
 #include "core/util.hpp"
+#include "platform/key_synth.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <set>
 
@@ -52,8 +54,8 @@ constexpr const char* UNSUPPORTED[] = {
     "sticky_key_release_on_hide_delay_spinbutton", "touch_input_combobox", "input_event_source_combobox",
     "inter_key_stroke_delay_spinbutton",
     // Auto-show
-    "reposition_method_floating_combobox", "reposition_method_docked_combobox", "hide_on_key_press_toggle",
-    "hide_on_key_press_pause_combobox", "tablet_mode_detection_enabled_toggle", "tablet_mode_enter_key_entry",
+    "reposition_method_floating_combobox", "reposition_method_docked_combobox",
+    "tablet_mode_detection_enabled_toggle", "tablet_mode_enter_key_entry",
     "tablet_mode_leave_key_entry", "entry1", "entry2", "keyboard_device_detection_enabled_toggle",
     "keyboard_detection_devices_view",
     // Universal Access
@@ -137,6 +139,16 @@ bool SettingsDialog::build()
     // --- General -------------------------------------------------------------
     for (const char* id : {"auto_show_toggle1", "auto_show_toggle2"})
         bind_check(id, [&s] { return s.auto_show_enabled; }, [&s](bool v) { s.auto_show_enabled = v; });
+    // Auto-show page: typing on a physical keyboard hides it and pauses auto-show
+    bind_check("hide_on_key_press_toggle", [&s] { return s.auto_show_hide_on_key_press; },
+               [&s](bool v) { s.auto_show_hide_on_key_press = v; });
+    bind_combo(
+        "hide_on_key_press_pause_combobox",
+        [&s] { return std::to_string(std::lround(s.auto_show_hide_on_key_press_pause)); },
+        [&s](const std::string& id) { s.auto_show_hide_on_key_press_pause = std::strtod(id.c_str(), nullptr); });
+    if (GtkWidget* toggle = w("hide_on_key_press_toggle"); toggle && is_wayland_session())
+        gtk_widget_set_tooltip_text(toggle, tr("On Wayland this reads the keyboards in /dev/input: the user needs "
+                                               "to be in the group \"input\"."));
     bind_check("start_minimized_toggle", [&s] { return s.start_hidden; }, [&s](bool v) { s.start_hidden = v; });
     bind_check("icon_palette_toggle", [&s] { return s.icon_palette_enabled; },
                [&s](bool v) { s.icon_palette_enabled = v; });
@@ -327,8 +339,7 @@ bool SettingsDialog::build()
                                     {"touch_input_combobox", "2"},
                                     {"input_event_source_combobox", "0"},
                                     {"reposition_method_floating_combobox", "0"},
-                                    {"reposition_method_docked_combobox", "0"},
-                                    {"hide_on_key_press_pause_combobox", "0"}})
+                                    {"reposition_method_docked_combobox", "0"}})
         if (GtkWidget* combo = w(id); combo && GTK_IS_COMBO_BOX(combo))
             gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), value);
     for (const char* id : UNSUPPORTED)
@@ -448,6 +459,8 @@ void SettingsDialog::update_dependent_widgets()
     sensitive("docking_settings_button", s.docking_enabled);
     sensitive("word_suggestions_general_box1", s.word_suggestions_enabled);
     sensitive("scanner_settings", s.scanner_enabled);
+    sensitive("hide_on_key_press_toggle", s.auto_show_enabled);
+    sensitive("hide_on_key_press_box", s.auto_show_enabled && s.auto_show_hide_on_key_press);
     sensitive("status_icon_provider_box", s.show_status_icon);
     sensitive("status_icon_left_click_action_box", s.show_status_icon);
     sensitive("pause_learning_button_toggle", s.auto_learn);

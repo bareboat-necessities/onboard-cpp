@@ -121,8 +121,10 @@ bool Application::init()
     icon_palette_ = std::make_unique<IconPalette>(*this);
     dbus_ = std::make_unique<DBusService>(*this);
     update_status_icon();
-    if (settings().auto_show_enabled)
+    if (settings().auto_show_enabled) {
         auto_show_ = std::make_unique<AutoShow>(*this);
+        auto_show_->apply_settings();
+    }
 
     const bool hidden = options_.start_hidden || settings().start_hidden || settings().auto_show_enabled;
     keyboard_->set_visible(!hidden);
@@ -306,6 +308,8 @@ void Application::apply_settings()
         auto_show_ = std::make_unique<AutoShow>(*this);
     else if (!s.auto_show_enabled)
         auto_show_.reset();
+    if (auto_show_)
+        auto_show_->apply_settings();
 
     update_typing_assistance();
     update_scanner();
@@ -424,8 +428,14 @@ void Application::save_config_delayed()
 
 void Application::show_keyboard()
 {
-    if (auto_show_)
-        auto_show_->lock_visible(true);
+    if (auto_show_) {
+        // Shown while auto-show pauses after typing on a real keyboard: that
+        // ends the pause, and auto-show handles the keyboard again (as
+        // Onboard). Otherwise it stays until hidden by hand.
+        const bool paused = auto_show_->is_paused();
+        auto_show_->resume();
+        auto_show_->lock_visible(!paused);
+    }
     keyboard_->set_visible(true);
 }
 

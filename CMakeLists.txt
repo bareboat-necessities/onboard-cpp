@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
 
 project(onboard-cpp
-    VERSION 0.4.0
+    VERSION 0.4.1
     DESCRIPTION "Onboard on-screen keyboard, ported to C++"
     HOMEPAGE_URL "https://github.com/bareboat-necessities/onboard-cpp"
     LANGUAGES C CXX)
@@ -53,7 +53,7 @@ else()
 endif()
 
 if(ONBOARD_WITH_X11)
-    pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xtst)
+    pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xtst xi)
 endif()
 
 set(HAVE_LAYER_SHELL OFF)
@@ -113,6 +113,7 @@ target_compile_options(onboard-render PRIVATE ${WARNINGS})
 add_library(onboard-platform STATIC
     src/platform/keymap_gdk.cpp
     src/platform/key_synth.cpp
+    src/platform/physical_keys.cpp
     src/platform/switch_device.cpp
 )
 target_link_libraries(onboard-platform PUBLIC onboard-core PkgConfig::GTK3)

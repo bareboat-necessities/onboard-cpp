@@ -28,7 +28,11 @@ Ported from Onboard:
   geometry, floating icon to bring the hidden keyboard back
 - D-Bus interface `org.onboard.Onboard` (Show, Hide, ToggleVisible,
   Visible, AutoShowPaused) compatible with Onboard
-- Auto-show when a text field gets focus (AT-SPI)
+- Auto-show when a text field gets focus (AT-SPI); typing on a physical
+  keyboard hides it and keeps it from popping up for a while (30 minutes
+  by default, as Onboard). On X11 this works out of the box; on Wayland
+  the keyboards are read in `/dev/input`, so the user needs to be in the
+  group `input` (Raspberry Pi OS's first user is)
 - Key synthesis through XTest (X11) or a virtual uinput keyboard (Wayland)
 - Click helpers: make the next click a secondary (right), middle, double
   or drag click — handy on touch screens (X11 and Wayland)
@@ -158,6 +162,11 @@ enabled=true
 [auto-show]
 # enabled: needs the AT-SPI accessibility bus
 enabled=false
+# hide-on-key-press: typing on a physical keyboard hides the keyboard
+hide-on-key-press=true
+# hide-on-key-press-pause: seconds without auto-show afterwards; 0: none,
+# -1: until the keyboard is shown by hand
+hide-on-key-press-pause=1800
 
 [word-suggestions]
 enabled=false

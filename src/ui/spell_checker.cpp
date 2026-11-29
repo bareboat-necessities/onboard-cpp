@@ -35,8 +35,25 @@ void PipeSpellChecker::stop()
         close(out_fd_);
     in_fd_ = out_fd_ = -1;
     if (pid_ > 0) {
-        kill(pid_, SIGTERM);
-        waitpid(pid_, nullptr, 0);
+        // Don't hang on a child that won't quit: give it a moment, then
+        // kill it and reap it whenever it's gone.
+        const pid_t pid = pid_;
+        auto reaped = [pid](int ms) {
+            for (int waited = 0;; waited += 10) {
+                const pid_t r = waitpid(pid, nullptr, WNOHANG);
+                if (r == pid || (r < 0 && errno != EINTR))
+                    return true;
+                if (waited >= ms)
+                    return false;
+                g_usleep(10000);
+            }
+        };
+        kill(pid, SIGTERM);
+        if (!reaped(200)) {
+            kill(pid, SIGKILL);
+            if (!reaped(50))
+                g_child_watch_add(pid, [](GPid p, gint, gpointer) { g_spawn_close_pid(p); }, nullptr);
+        }
     }
     pid_ = -1;
     buffer_.clear();

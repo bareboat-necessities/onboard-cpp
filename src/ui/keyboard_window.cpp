@@ -585,7 +585,9 @@ void KeyboardWindow::on_layout_loaded()
     close_key_popup();
     renderer_.invalidate_shadow_quality();
     hover_key_ = nullptr;
-    stop_dwell();
+    // forget_keys() dropped the old keys already; don't redraw them here
+    dwell_timer_.stop();
+    dwell_key_ = nullptr;
     last_dwelled_key_ = nullptr;
     last_click_key_ = nullptr;
     sequences_.clear();
@@ -862,6 +864,7 @@ Key* KeyboardWindow::key_at(Point p) const
 void KeyboardWindow::sequence_begin(GdkEventSequence* id, bool touch, int button, Point p, Point root, guint32 time)
 {
     close_key_popup();
+    stop_dwell();  // a press interrupts dwelling
 
     auto seq = std::make_unique<Sequence>();
     seq->id = id;
@@ -1005,6 +1008,9 @@ void KeyboardWindow::sequence_update(GdkEventSequence* id, Point p, Point root, 
     s.point = p;
     s.root = root;
 
+    if (s.scanner_switch)
+        return;  // the scanner got the press, it gets the release; no drag selection
+
     if (s.palette) {
         s.palette->drag_update(p);
         if (s.palette->is_drag_active()) {
@@ -1108,7 +1114,8 @@ void KeyboardWindow::update_dwell(Key* key)
         stop_dwell();
     if (last_dwelled_key_ && last_dwelled_key_ != key)
         last_dwelled_key_ = nullptr;  // left the key: it may dwell again
-    if (!key || dwell_key_ || key == last_dwelled_key_ || !key->sensitive || keyboard_.scanner())
+    if (!key || dwell_key_ || key == last_dwelled_key_ || !key->sensitive || keyboard_.scanner() ||
+        !sequences_.empty())
         return;
     const Settings& s = app_.settings();
     const ButtonController* bc = keyboard_.button_controller(key);

@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <memory>
 
 namespace onboard {
 
@@ -139,6 +140,9 @@ public:
 private:
     static void on_event(AtspiEvent* event, void* data)
     {
+        // The callback owns the event (transfer full).
+        const std::unique_ptr<AtspiEvent, void (*)(AtspiEvent*)> guard(
+            event, [](AtspiEvent* e) { g_boxed_free(ATSPI_TYPE_EVENT, e); });
         auto* self = static_cast<AtspiTextContext*>(data);
         if (!event || !event->source)
             return;
@@ -221,9 +225,16 @@ private:
 
 std::unique_ptr<TextContext> create_atspi_text_context()
 {
-    auto ctx = std::make_unique<AtspiTextContext>();
-    if (!ctx->init())
+    // A failed atspi_init() leaves libatspi marked as initialized without a
+    // bus: trying again would abort in the listener registration.
+    static bool failed = false;
+    if (failed)
         return nullptr;
+    auto ctx = std::make_unique<AtspiTextContext>();
+    if (!ctx->init()) {
+        failed = true;
+        return nullptr;
+    }
     return ctx;
 }
 

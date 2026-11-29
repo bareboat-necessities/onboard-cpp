@@ -5,12 +5,14 @@
 #include "status_icon.hpp"
 
 #include "application.hpp"
+#include "keyboard_window.hpp"
 #include "core/log.hpp"
 #include "platform/key_synth.hpp"
 
 #include <unistd.h>
 
 #include <functional>
+#include <utility>
 #include <vector>
 
 #ifdef GDK_WINDOWING_X11
@@ -167,6 +169,9 @@ public:
 
     ~SniStatusIcon() override
     {
+        // menu actions still waiting for the idle loop
+        for (const guint source : std::exchange(pending_, {}))
+            g_source_remove(source);
         if (watch_id_)
             g_bus_unwatch_name(watch_id_);
         if (own_id_)
@@ -281,19 +286,21 @@ private:
     {
         auto* self = static_cast<SniStatusIcon*>(data);
         const std::string_view m = method;
+        gint32 x = 0, y = 0;  // screen position of the click
+        if (params && g_variant_is_of_type(params, G_VARIANT_TYPE("(ii)")))
+            g_variant_get(params, "(ii)", &x, &y);
         if (m == "Activate") {
             if (self->left_click_toggles())
                 self->app_.toggle_keyboard();
             else
-                self->popup_gtk_menu();  // hosts without menu support
+                self->popup_gtk_menu(x, y);  // hosts without menu support
         }
         else if (m == "SecondaryActivate") {
             self->app_.toggle_keyboard();  // middle click, as Onboard
         }
         else if (m == "ContextMenu") {
-            self->popup_gtk_menu();
+            self->popup_gtk_menu(x, y);
         }
-        (void)params;
         g_dbus_method_invocation_return_value(inv, nullptr);
     }
 
@@ -330,35 +337,65 @@ private:
 
     // --- com.canonical.dbusmenu ---------------------------------------------------
 
-    GVariant* item_properties(const MenuItem& item) const
+    /// Properties of the root (id 0) or of a menu item; empty names: all of them.
+    GVariant* properties(int id, const char* const* names = nullptr) const
     {
         GVariantBuilder b;
         g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
-        if (item.kind == MenuItem::Separator) {
-            g_variant_builder_add(&b, "{sv}", "type", g_variant_new_string("separator"));
+        auto add = [&](const char* name, GVariant* value) {
+            bool wanted = !names || !*names;
+            for (const char* const* n = names; n && *n && !wanted; ++n)
+                wanted = std::string_view(*n) == name;
+            if (wanted)
+                g_variant_builder_add(&b, "{sv}", name, value);
+            else
+                g_variant_unref(g_variant_ref_sink(value));
+        };
+        if (id == 0) {
+            add("children-display", g_variant_new_string("submenu"));
         }
-        else {
-            g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(item.label().c_str()));
-            if (item.kind == MenuItem::Label)
-                g_variant_builder_add(&b, "{sv}", "enabled", g_variant_new_boolean(FALSE));
+        else if (const MenuItem* item = find(id)) {
+            if (item->kind == MenuItem::Separator) {
+                add("type", g_variant_new_string("separator"));
+            }
+            else {
+                add("label", g_variant_new_string(item->label().c_str()));
+                if (item->kind == MenuItem::Label)
+                    add("enabled", g_variant_new_boolean(FALSE));
+            }
         }
         return g_variant_builder_end(&b);
     }
 
-    GVariant* layout() const
+    /// The item and, for the root with depth != 0, the items below it.
+    GVariant* layout(int parent, int depth, const char* const* names) const
     {
         GVariantBuilder children;
         g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
-        for (const MenuItem& item : items_) {
-            GVariantBuilder empty;
-            g_variant_builder_init(&empty, G_VARIANT_TYPE("av"));
-            g_variant_builder_add(&children, "v",
-                                  g_variant_new("(i@a{sv}av)", item.id, item_properties(item), &empty));
+        if (parent == 0 && depth != 0) {
+            for (const MenuItem& item : items_) {
+                GVariantBuilder empty;
+                g_variant_builder_init(&empty, G_VARIANT_TYPE("av"));
+                g_variant_builder_add(&children, "v",
+                                      g_variant_new("(i@a{sv}av)", item.id, properties(item.id, names), &empty));
+            }
         }
-        GVariantBuilder root;
-        g_variant_builder_init(&root, G_VARIANT_TYPE("a{sv}"));
-        g_variant_builder_add(&root, "{sv}", "children-display", g_variant_new_string("submenu"));
-        return g_variant_new("(ia{sv}av)", 0, &root, &children);
+        return g_variant_new("(i@a{sv}av)", parent, properties(parent, names), &children);
+    }
+
+    /// The protocol's defaults for properties an item doesn't list.
+    static GVariant* default_property(std::string_view name)
+    {
+        if (name == "type")
+            return g_variant_new_string("standard");
+        if (name == "label" || name == "icon-name" || name == "toggle-type" || name == "children-display" ||
+            name == "disposition")
+            return g_variant_new_string(name == "disposition" ? "normal" : "");
+        if (name == "enabled" || name == "visible")
+            return g_variant_new_boolean(TRUE);
+        if (name == "toggle-state")
+            return g_variant_new_int32(-1);
+        return nullptr;
     }
 
     const MenuItem* find(int id) const
@@ -375,7 +412,18 @@ private:
         auto* self = static_cast<SniStatusIcon*>(data);
         const std::string_view m = method;
         if (m == "GetLayout") {
-            g_dbus_method_invocation_return_value(inv, g_variant_new("(u@(ia{sv}av))", self->revision_, self->layout()));
+            gint32 parent = 0, depth = -1;
+            const gchar** names = nullptr;
+            g_variant_get(params, "(ii^a&s)", &parent, &depth, &names);
+            if (parent != 0 && !self->find(parent)) {
+                g_free(names);
+                g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+                                                           "no such menu item");
+                return;
+            }
+            GVariant* layout = self->layout(parent, depth, names);
+            g_free(names);
+            g_dbus_method_invocation_return_value(inv, g_variant_new("(u@(ia{sv}av))", self->revision_, layout));
         }
         else if (m == "GetGroupProperties") {
             GVariantIter* ids = nullptr;
@@ -386,12 +434,12 @@ private:
             const bool all = g_variant_iter_n_children(ids) == 0;
             if (all) {
                 for (const MenuItem& item : self->items_)
-                    g_variant_builder_add(&b, "(i@a{sv})", item.id, self->item_properties(item));
+                    g_variant_builder_add(&b, "(i@a{sv})", item.id, self->properties(item.id));
             }
             else {
                 while (g_variant_iter_next(ids, "i", &id))
-                    if (const MenuItem* item = self->find(id))
-                        g_variant_builder_add(&b, "(i@a{sv})", id, self->item_properties(*item));
+                    if (id == 0 || self->find(id))
+                        g_variant_builder_add(&b, "(i@a{sv})", id, self->properties(id));
             }
             g_variant_iter_free(ids);
             g_dbus_method_invocation_return_value(inv, g_variant_new("(a(ia{sv}))", &b));
@@ -400,10 +448,24 @@ private:
             gint32 id = 0;
             const gchar* name = nullptr;
             g_variant_get(params, "(i&s)", &id, &name);
-            GVariant* value = g_variant_new_string("");
-            if (const MenuItem* item = self->find(id); item && std::string_view(name) == "label" && item->label)
-                value = g_variant_new_string(item->label().c_str());
+            if (id != 0 && !self->find(id)) {
+                g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+                                                           "no such menu item");
+                return;
+            }
+            GVariant* props = g_variant_ref_sink(self->properties(id));
+            GVariant* value = g_variant_lookup_value(props, name, nullptr);
+            g_variant_unref(props);
+            if (!value)
+                if (GVariant* d = default_property(name))
+                    value = g_variant_ref_sink(d);
+            if (!value) {
+                g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+                                                           "unknown property");
+                return;
+            }
             g_dbus_method_invocation_return_value(inv, g_variant_new("(v)", value));
+            g_variant_unref(value);
         }
         else if (m == "Event") {
             gint32 id = 0;
@@ -457,24 +519,51 @@ private:
 
     void activate_later(int id)
     {
-        // after the D-Bus reply; Quit destroys us
-        auto* data = new std::pair<SniStatusIcon*, int>(this, id);
-        g_idle_add(+[](gpointer d) -> gboolean {
-                       auto* p = static_cast<std::pair<SniStatusIcon*, int>*>(d);
-                       if (const MenuItem* item = p->first->find(p->second); item && item->activate)
-                           item->activate();
-                       delete p;
-                       return G_SOURCE_REMOVE;
-                   },
-                   data);
+        // after the D-Bus reply; Quit destroys us, the destructor drops
+        // what's still pending
+        struct Pending {
+            SniStatusIcon* self;
+            int id;
+            guint source;
+        };
+        auto* data = new Pending{this, id, 0};
+        data->source = g_idle_add_full(
+            G_PRIORITY_DEFAULT_IDLE,
+            +[](gpointer d) -> gboolean {
+                auto* p = static_cast<Pending*>(d);
+                SniStatusIcon* self = p->self;
+                std::erase(self->pending_, p->source);
+                if (const MenuItem* item = self->find(p->id); item && item->activate)
+                    item->activate();  // may destroy self
+                return G_SOURCE_REMOVE;
+            },
+            data, +[](gpointer d) { delete static_cast<Pending*>(d); });
+        pending_.push_back(data->source);
     }
 
-    void popup_gtk_menu()
+    void popup_gtk_menu(int x, int y)
     {
         if (gtk_menu_)
             gtk_widget_destroy(gtk_menu_);
         gtk_menu_ = build_gtk_menu(items_);
-        gtk_menu_popup_at_pointer(GTK_MENU(gtk_menu_), nullptr);
+        // D-Bus requests come without a GTK event to pop up at: anchor the
+        // menu at the position the host sent.
+        GdkWindow* anchor = nullptr;
+        GdkRectangle rect{x, y, 1, 1};
+#ifdef GDK_WINDOWING_X11
+        if (GDK_IS_X11_DISPLAY(gdk_display_get_default()))
+            anchor = gdk_get_default_root_window();
+#endif
+        if (!anchor) {  // no global coordinates (Wayland): at the keyboard
+            if (KeyboardWindow* w = app_.keyboard_window(); w && gtk_widget_get_visible(w->widget()))
+                anchor = gtk_widget_get_window(w->widget());
+            rect = {0, 0, 1, 1};
+        }
+        if (anchor)
+            gtk_menu_popup_at_rect(GTK_MENU(gtk_menu_), anchor, &rect, GDK_GRAVITY_NORTH_WEST,
+                                   GDK_GRAVITY_NORTH_WEST, nullptr);
+        else
+            OB_INFO(LOG, "no window to show the status icon menu at");
     }
 
     Application& app_;
@@ -487,6 +576,7 @@ private:
     guint32 revision_ = 1;
     bool registered_ = false;
     GtkWidget* gtk_menu_ = nullptr;
+    std::vector<guint> pending_;  // idle sources of activate_later()
 };
 
 // ---------------------------------------------------------------------------

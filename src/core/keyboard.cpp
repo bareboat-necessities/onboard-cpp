@@ -330,10 +330,15 @@ public:
             return;  // the click that closed the menu
         set_active(true);
         WordSuggestions& ws = keyboard_.word_suggestions();
+        // The menu may outlive this controller (layout reloaded meanwhile).
+        Keyboard* kb = &keyboard_;
+        std::weak_ptr<int> alive = alive_;
         v->show_language_menu(
             key_, ws.languages(), keyboard_.settings().recent_languages, keyboard_.settings().active_language,
-            [this](const std::string& lang) { keyboard_.word_suggestions().set_language(lang); },
-            [this] {
+            [kb](const std::string& lang) { kb->word_suggestions().set_language(lang); },
+            [this, alive] {
+                if (alive.expired())
+                    return;
                 set_active(false);
                 menu_closed_ = now_seconds();
             });
@@ -356,6 +361,7 @@ public:
 
 private:
     double menu_closed_ = 0.0;
+    std::shared_ptr<int> alive_ = std::make_shared<int>(0);  // expires with the controller
 };
 
 /// Hover click: clicks by resting the pointer (Onboard used mousetweaks).
@@ -458,6 +464,8 @@ void Keyboard::set_layout(std::unique_ptr<LayoutRoot> layout, const ColorScheme*
     if (scanner_)
         scanner_->forget_keys();
     palettes_.clear();  // they refer to the old layout
+    if (layout_)        // views drop their references before the keys go
+        forget_keys(layout_->item().keys());
     layout_.reset();
     layout_ = std::move(layout);
     color_scheme_ = color_scheme;

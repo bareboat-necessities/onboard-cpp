@@ -64,6 +64,16 @@ public:
     const std::filesystem::path& filename() const { return filename_; }
     std::string basename() const { return filename_.stem().string(); }
 
+    // --- editing (theme dialog) ----------------------------------------------------
+    /// Color of the default key group for a state, without a key.
+    Rgba default_key_rgba(std::string_view element, const KeyState& state) const;
+    /// Set it; state specific rules go first so they win.
+    void set_default_key_rgba(const std::string& element, KeyState state, const Rgba& rgba);
+    void set_layer_fill_rgba(int layer_index, const Rgba& rgba);
+    /// Write format 2.0 to file, which becomes this scheme's file.
+    bool save(const std::filesystem::path& file, const std::string& name);
+    ColorScheme clone() const;
+
     Rgba key_rgba(const ColorQuery& q, std::string_view element) const;
     Rgba window_rgba(std::string_view window_type, std::string_view element) const;
     Rgba layer_fill_rgba(int layer_index) const;

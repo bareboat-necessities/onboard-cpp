@@ -9,7 +9,9 @@
 
 #include <pugixml.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <set>
 #include <stdexcept>
 
@@ -580,6 +582,205 @@ Rgba ColorScheme::icon_rgba(std::string_view element) const
     }
     const auto v = rgb.value_or(std::array<double, 3>{0.88, 0.88, 0.88});
     return {v[0], v[1], v[2], opacity.value_or(1.0)};
+}
+
+// ---------------------------------------------------------------------------
+// Editing and saving
+// ---------------------------------------------------------------------------
+
+namespace {
+
+std::unique_ptr<Node> clone_node(const Node& n, Node* parent)
+{
+    auto c = std::make_unique<Node>();
+    c->kind = n.kind;
+    c->id = n.id;
+    c->window_type = n.window_type;
+    c->key_ids = n.key_ids;
+    c->element = n.element;
+    c->rgb = n.rgb;
+    c->opacity = n.opacity;
+    c->state = n.state;
+    c->parent = parent;
+    for (const auto& item : n.items)
+        c->items.push_back(clone_node(*item, c.get()));
+    return c;
+}
+
+std::string to_hex(const std::array<double, 3>& rgb)
+{
+    char buf[8];
+    auto byte = [](double v) { return static_cast<int>(std::lround(std::clamp(v, 0.0, 1.0) * 255.0)); };
+    std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", byte(rgb[0]), byte(rgb[1]), byte(rgb[2]));
+    return buf;
+}
+
+std::string fmt_number(double v)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%g", v);
+    std::string s = buf;
+    std::replace(s.begin(), s.end(), ',', '.');
+    return s;
+}
+
+void write_node(pugi::xml_node parent, const Node& n)
+{
+    pugi::xml_node e;
+    switch (n.kind) {
+    case Kind::Window:
+        e = parent.append_child("window");
+        if (!n.window_type.empty())
+            e.append_attribute("type") = n.window_type.c_str();
+        break;
+    case Kind::Layer: e = parent.append_child("layer"); break;
+    case Kind::Icon: e = parent.append_child("icon"); break;
+    case Kind::KeyGroup: e = parent.append_child("key_group"); break;
+    case Kind::Color:
+        e = parent.append_child("color");
+        e.append_attribute("element") = n.element.c_str();
+        if (n.rgb)
+            e.append_attribute("rgb") = to_hex(*n.rgb).c_str();
+        if (n.opacity)
+            e.append_attribute("opacity") = fmt_number(*n.opacity).c_str();
+        for (const auto& [name, value] : n.state)
+            e.append_attribute(name.c_str()) = value ? "true" : "false";
+        break;
+    default: return;
+    }
+    if (!n.id.empty())
+        e.append_attribute("id") = n.id.c_str();
+    for (const auto& item : n.items)
+        write_node(e, *item);
+    if (n.kind == Kind::KeyGroup && !n.key_ids.empty()) {
+        std::string text = "\n";
+        for (std::size_t i = 0; i < n.key_ids.size(); ++i)
+            text += (i ? ", " : "") + n.key_ids[i];
+        e.append_child(pugi::node_pcdata).set_value((text + "\n").c_str());
+    }
+}
+
+}  // namespace
+
+Rgba ColorScheme::default_key_rgba(std::string_view element, const KeyState& state) const
+{
+    std::optional<std::array<double, 3>> rgb;
+    std::optional<double> opacity;
+    if (const Node* group = default_key_group())
+        std::tie(rgb, opacity) = group->find_element_color(element, state);
+    Rgba fallback = element == "fill" ? Rgba{0.9, 0.85, 0.7, 1.0} : Rgba{0.0, 0.0, 0.0, 1.0};
+    if (rgb)
+        fallback = {(*rgb)[0], (*rgb)[1], (*rgb)[2], fallback.a};
+    if (opacity)
+        fallback.a = *opacity;
+    return fallback;
+}
+
+void ColorScheme::set_default_key_rgba(const std::string& element, KeyState state, const Rgba& rgba)
+{
+    if (!root_) {
+        root_ = std::make_unique<Node>();
+        root_->kind = Kind::Root;
+    }
+    Node* group = const_cast<Node*>(default_key_group());
+    if (!group) {
+        auto g = std::make_unique<Node>();
+        g->kind = Kind::KeyGroup;
+        g->parent = root_.get();
+        group = g.get();
+        root_->items.push_back(std::move(g));
+    }
+    // Label and border colors treat unspecified states as wildcards: make
+    // the editor's state rules mutually exclusive.
+    if (!state.empty())
+        for (const char* name : {"pressed", "active", "locked", "scanned", "hover"})
+            state.try_emplace(name, false);
+    Node* color = nullptr;
+    for (const auto& item : group->items)
+        if (item->kind == Kind::Color && item->element == element && item->state == state) {
+            color = item.get();
+            break;
+        }
+    if (!color) {
+        auto c = std::make_unique<Node>();
+        c->kind = Kind::Color;
+        c->element = element;
+        c->state = state;
+        c->parent = group;
+        color = c.get();
+        if (!state.empty())
+            group->items.insert(group->items.begin(), std::move(c));
+        else
+            group->items.push_back(std::move(c));
+    }
+    color->rgb = std::array<double, 3>{rgba.r, rgba.g, rgba.b};
+    color->opacity = rgba.a;
+}
+
+void ColorScheme::set_layer_fill_rgba(int layer_index, const Rgba& rgba)
+{
+    if (!root_) {
+        root_ = std::make_unique<Node>();
+        root_->kind = Kind::Root;
+    }
+    std::vector<Node*> layers;
+    for (const auto& item : root_->items)
+        if (item->kind == Kind::Layer)
+            layers.push_back(item.get());
+    while (static_cast<int>(layers.size()) <= layer_index) {
+        auto l = std::make_unique<Node>();
+        l->kind = Kind::Layer;
+        l->parent = root_.get();
+        layers.push_back(l.get());
+        root_->items.push_back(std::move(l));
+    }
+    Node* layer = layers[static_cast<std::size_t>(layer_index)];
+    Node* color = nullptr;
+    for (const auto& item : layer->items)
+        if (item->kind == Kind::Color && item->element == "background")
+            color = item.get();
+    if (!color) {
+        auto c = std::make_unique<Node>();
+        c->kind = Kind::Color;
+        c->element = "background";
+        c->parent = layer;
+        color = c.get();
+        layer->items.push_back(std::move(c));
+    }
+    color->rgb = std::array<double, 3>{rgba.r, rgba.g, rgba.b};
+    color->opacity = rgba.a;
+}
+
+bool ColorScheme::save(const std::filesystem::path& file, const std::string& name)
+{
+    pugi::xml_document doc;
+    pugi::xml_node decl = doc.prepend_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    pugi::xml_node root = doc.append_child("color_scheme");
+    root.append_attribute("name") = name.c_str();
+    root.append_attribute("format") = "2.0";
+    if (root_)
+        for (const auto& item : root_->items)
+            write_node(root, *item);
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (!doc.save_file(file.c_str(), "    ", pugi::format_default, pugi::encoding_utf8)) {
+        OB_WARN("ColorScheme", "failed to save '", file.string(), "'");
+        return false;
+    }
+    filename_ = file;
+    name_ = name;
+    return true;
+}
+
+ColorScheme ColorScheme::clone() const
+{
+    ColorScheme c;
+    c.name_ = name_;
+    c.filename_ = filename_;
+    if (root_)
+        c.root_ = clone_node(*root_, nullptr);
+    return c;
 }
 
 }  // namespace onboard

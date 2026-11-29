@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -104,12 +105,9 @@ private:
         init_color_schemes();
         init_fonts();
         init_superkey();
-        // Editing colors and font attributes isn't ported.
-        for (const char* id : {"color_grid", "font_attributes_view"})
-            if (GtkWidget* x = w(id)) {
-                gtk_widget_set_sensitive(x, FALSE);
-                gtk_widget_set_tooltip_text(x, "Not available in onboard-cpp yet");
-            }
+        init_font_attributes();
+        load_color_scheme();
+        init_color_buttons();
         load_widgets();
         loading_ = false;
         update_sensitivity();
@@ -174,6 +172,28 @@ private:
         GtkWidget* combo = w("color_scheme_combobox");
         if (!combo)
             return;
+        fill_color_schemes();
+        gtk_combo_box_set_id_column(GTK_COMBO_BOX(combo), 1);
+        loaders_.push_back(
+            [combo, this] { gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), theme_.color_scheme_basename.c_str()); });
+        g_signal_connect(combo, "changed", G_CALLBACK(+[](GtkComboBox* c, gpointer d) {
+                             auto* self = static_cast<ThemeDialog*>(d);
+                             const gchar* id = gtk_combo_box_get_active_id(c);
+                             if (self->loading_ || !id)
+                                 return;
+                             self->theme_.color_scheme_basename = id;
+                             self->load_color_scheme();
+                             self->update_color_buttons();
+                             self->changed();
+                         }),
+                         this);
+    }
+
+    void fill_color_schemes()
+    {
+        GtkWidget* combo = w("color_scheme_combobox");
+        if (!combo)
+            return;
         std::vector<std::pair<std::string, std::string>> schemes;  // name, basename
         std::vector<std::string> seen;
         for (const fs::path& dir : app_.config().theme_dirs()) {
@@ -198,19 +218,231 @@ private:
             gtk_list_store_set(store, &it, 0, escaped, 1, base.c_str(), -1);
             g_free(escaped);
         }
+        const bool was = loading_;
+        loading_ = true;
         set_model(combo, store);
-        gtk_combo_box_set_id_column(GTK_COMBO_BOX(combo), 1);
-        loaders_.push_back(
-            [combo, this] { gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), theme_.color_scheme_basename.c_str()); });
-        g_signal_connect(combo, "changed", G_CALLBACK(+[](GtkComboBox* c, gpointer d) {
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), theme_.color_scheme_basename.c_str());
+        loading_ = was;
+    }
+
+    // --- colors (Onboard's color grid) --------------------------------------------
+
+    struct ColorState {
+        const char* id;
+        const char* name;
+        KeyState state;
+    };
+    static const std::vector<ColorState>& color_states()
+    {
+        static const std::vector<ColorState> states{
+            {"normal", "Normal", {}},
+            {"hover", "Hover", {{"hover", true}}},
+            {"pressed", "Pressed", {{"pressed", true}}},
+            {"active", "Active", {{"active", true}}},
+            {"locked", "Locked", {{"active", true}, {"locked", true}}},
+            {"scanned", "Scanned", {{"scanned", true}}},
+        };
+        return states;
+    }
+    static constexpr const char* ELEMENTS[] = {"fill", "stroke", "label"};
+
+    void load_color_scheme()
+    {
+        scheme_.reset();
+        if (const auto file = app_.config().find_color_scheme(theme_.color_scheme_basename))
+            if (auto cs = ColorScheme::load(*file))
+                scheme_ = std::move(*cs);
+    }
+
+    void init_color_buttons()
+    {
+        GtkWidget* grid = w("color_grid");
+        if (!grid || !GTK_IS_GRID(grid))
+            return;
+        const char* headers[] = {tr("Fill"), tr("Border"), tr("Label")};
+        for (int col = 0; col < 3; ++col) {
+            GtkWidget* label = gtk_label_new(headers[col]);
+            gtk_widget_set_halign(label, GTK_ALIGN_CENTER);
+            gtk_grid_attach(GTK_GRID(grid), label, col + 1, 0, 1, 1);
+        }
+        int row = 1;
+        for (const ColorState& cs : color_states()) {
+            GtkWidget* label = gtk_label_new(tr(cs.name));
+            gtk_widget_set_halign(label, GTK_ALIGN_START);
+            gtk_grid_attach(GTK_GRID(grid), label, 0, row, 1, 1);
+            for (int col = 0; col < 3; ++col)
+                gtk_grid_attach(GTK_GRID(grid), color_button(ELEMENTS[col], cs.id), col + 1, row, 1, 1);
+            ++row;
+        }
+        GtkWidget* label = gtk_label_new(tr("Background"));
+        gtk_widget_set_halign(label, GTK_ALIGN_START);
+        gtk_grid_attach(GTK_GRID(grid), label, 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), color_button("background", "normal"), 1, row, 1, 1);
+        gtk_widget_show_all(grid);
+        loaders_.push_back([this] { update_color_buttons(); });
+    }
+
+    GtkWidget* color_button(const char* element, const char* state_id)
+    {
+        GtkWidget* b = gtk_color_button_new();
+        gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(b), TRUE);
+        g_object_set_data(G_OBJECT(b), "element", const_cast<char*>(element));
+        g_object_set_data(G_OBJECT(b), "state", const_cast<char*>(state_id));
+        g_signal_connect(b, "color-set", G_CALLBACK(+[](GtkColorButton* btn, gpointer d) {
                              auto* self = static_cast<ThemeDialog*>(d);
-                             const gchar* id = gtk_combo_box_get_active_id(c);
-                             if (self->loading_ || !id)
-                                 return;
-                             self->theme_.color_scheme_basename = id;
-                             self->changed();
+                             GdkRGBA c;
+                             gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(btn), &c);
+                             self->color_set(static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "element")),
+                                             static_cast<const char*>(g_object_get_data(G_OBJECT(btn), "state")),
+                                             Rgba{c.red, c.green, c.blue, c.alpha});
                          }),
                          this);
+        color_buttons_.push_back(b);
+        return b;
+    }
+
+    static const KeyState& state_for(std::string_view id)
+    {
+        for (const ColorState& cs : color_states())
+            if (id == cs.id)
+                return cs.state;
+        return color_states().front().state;
+    }
+
+    void update_color_buttons()
+    {
+        const bool was = loading_;
+        loading_ = true;
+        for (GtkWidget* b : color_buttons_) {
+            gtk_widget_set_sensitive(b, scheme_.has_value());
+            if (!scheme_)
+                continue;
+            const std::string_view element = static_cast<const char*>(g_object_get_data(G_OBJECT(b), "element"));
+            const std::string_view state = static_cast<const char*>(g_object_get_data(G_OBJECT(b), "state"));
+            // all flags given, as Onboard's _get_color_state()
+            KeyState full{{"prelight", false}, {"pressed", false}, {"active", false}, {"locked", false},
+                          {"scanned", false}, {"hover", false}, {"insensitive", false}};
+            for (const auto& [k, v] : state_for(state))
+                full[k] = v;
+            const Rgba c = element == "background" ? scheme_->layer_fill_rgba(0)
+                                                   : scheme_->default_key_rgba(element, full);
+            const GdkRGBA g{c.r, c.g, c.b, c.a};
+            gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(b), &g);
+        }
+        loading_ = was;
+    }
+
+    /// The theme's own custom color scheme, "<theme>-custom", created from
+    /// the current one on the first color change (as Onboard).
+    bool is_custom_scheme() const
+    {
+        if (!scheme_)
+            return false;
+        const fs::path user_dir = app_.config().user_dir() / "themes";
+        const std::string base = user_file_.stem().string() + "-custom";
+        const std::string b = scheme_->basename();
+        return scheme_->filename().parent_path() == user_dir && (b == base || b.starts_with(base + "-"));
+    }
+
+    void color_set(const std::string& element, const std::string& state_id, const Rgba& rgba)
+    {
+        if (!scheme_ || loading_)
+            return;
+        const fs::path dir = app_.config().user_dir() / "themes";
+        if (!is_custom_scheme()) {
+            const std::string base = user_file_.stem().string() + "-custom";
+            std::string candidate = base;
+            std::error_code ec;
+            for (int n = 2; fs::exists(dir / (candidate + ".colors"), ec); ++n)
+                candidate = base + "-" + std::to_string(n);
+            ColorScheme copy = scheme_->clone();
+            if (!copy.save(dir / (candidate + ".colors"), theme_.name + " " + tr("Custom Colors")))
+                return;
+            created_schemes_.push_back(copy.filename());
+            scheme_ = std::move(copy);
+            theme_.color_scheme_basename = candidate;
+            fill_color_schemes();
+        }
+        else if (!scheme_backups_.contains(scheme_->filename().string())) {
+            if (auto content = read_file(scheme_->filename()))
+                scheme_backups_[scheme_->filename().string()] = *content;
+        }
+        if (element == "background")
+            scheme_->set_layer_fill_rgba(0, rgba);
+        else
+            scheme_->set_default_key_rgba(element, state_for(state_id), rgba);
+        scheme_->save(scheme_->filename(), scheme_->name());
+        changed();
+    }
+
+    // --- font attributes ------------------------------------------------------------
+
+    void init_font_attributes()
+    {
+        GtkWidget* view = w("font_attributes_view");
+        if (!view || !GTK_IS_TREE_VIEW(view))
+            return;
+        GtkListStore* store = gtk_list_store_new(3, G_TYPE_BOOLEAN, G_TYPE_STRING, G_TYPE_STRING);
+        for (const auto& [name, id] : {std::pair{"Bold", "bold"}, {"Italic", "italic"}, {"Condensed", "condensed"}}) {
+            GtkTreeIter it;
+            gtk_list_store_append(store, &it);
+            gtk_list_store_set(store, &it, 0, FALSE, 1, tr(name), 2, id, -1);
+        }
+        gtk_tree_view_set_model(GTK_TREE_VIEW(view), GTK_TREE_MODEL(store));
+        g_object_unref(store);
+        GtkCellRenderer* toggle = gtk_cell_renderer_toggle_new();
+        gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(view), -1, "", toggle, "active", 0, nullptr);
+        gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(view), -1, "", gtk_cell_renderer_text_new(),
+                                                    "text", 1, nullptr);
+        g_signal_connect(toggle, "toggled", G_CALLBACK(+[](GtkCellRendererToggle*, gchar* path, gpointer d) {
+                             auto* self = static_cast<ThemeDialog*>(d);
+                             GtkTreeModel* m = gtk_tree_view_get_model(GTK_TREE_VIEW(self->w("font_attributes_view")));
+                             GtkTreeIter it;
+                             if (!gtk_tree_model_get_iter_from_string(m, &it, path))
+                                 return;
+                             gboolean on = FALSE;
+                             gtk_tree_model_get(m, &it, 0, &on, -1);
+                             gtk_list_store_set(GTK_LIST_STORE(m), &it, 0, !on, -1);
+                             self->store_font();
+                         }),
+                         this);
+        loaders_.push_back([this, view] {
+            PangoFontDescription* fd = pango_font_description_from_string(theme_.key_label_font.c_str());
+            const bool attrs[] = {pango_font_description_get_weight(fd) >= PANGO_WEIGHT_BOLD,
+                                  pango_font_description_get_style(fd) == PANGO_STYLE_ITALIC,
+                                  pango_font_description_get_stretch(fd) == PANGO_STRETCH_CONDENSED};
+            pango_font_description_free(fd);
+            GtkTreeModel* m = gtk_tree_view_get_model(GTK_TREE_VIEW(view));
+            GtkTreeIter it;
+            int i = 0;
+            for (bool ok = gtk_tree_model_get_iter_first(m, &it); ok && i < 3; ok = gtk_tree_model_iter_next(m, &it))
+                gtk_list_store_set(GTK_LIST_STORE(m), &it, 0, attrs[i++], -1);
+        });
+    }
+
+    /// Family from the combo plus the checked attributes, e.g. "Ubuntu bold".
+    void store_font()
+    {
+        if (loading_)
+            return;
+        std::string font;
+        if (GtkWidget* combo = w("font_combobox"))
+            if (const gchar* id = gtk_combo_box_get_active_id(GTK_COMBO_BOX(combo)))
+                font = id;
+        if (GtkWidget* view = w("font_attributes_view")) {
+            GtkTreeModel* m = gtk_tree_view_get_model(GTK_TREE_VIEW(view));
+            GtkTreeIter it;
+            for (bool ok = m && gtk_tree_model_get_iter_first(m, &it); ok; ok = gtk_tree_model_iter_next(m, &it)) {
+                gboolean on = FALSE;
+                gchar* id = nullptr;
+                gtk_tree_model_get(m, &it, 0, &on, 2, &id, -1);
+                if (on && id)
+                    font += (font.empty() ? "" : " ") + std::string(id);
+                g_free(id);
+            }
+        }
+        theme_.key_label_font = font;
+        changed();
     }
 
     void init_fonts()
@@ -240,21 +472,17 @@ private:
         gtk_combo_box_set_id_column(GTK_COMBO_BOX(combo), 1);
         loaders_.push_back([combo, this] {
             // the family part of e.g. "Sans bold"
-            std::string family = theme_.key_label_font;
-            if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), family.c_str())) {
-                const auto sp = family.rfind(' ');
-                if (sp == std::string::npos || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo),
-                                                                            family.substr(0, sp).c_str()))
-                    gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
-            }
+            PangoFontDescription* fd = pango_font_description_from_string(theme_.key_label_font.c_str());
+            const char* family = pango_font_description_get_family(fd);
+            if (!family || !gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), family))
+                gtk_combo_box_set_active(GTK_COMBO_BOX(combo), 0);
+            pango_font_description_free(fd);
         });
         g_signal_connect(combo, "changed", G_CALLBACK(+[](GtkComboBox* c, gpointer d) {
                              auto* self = static_cast<ThemeDialog*>(d);
-                             const gchar* id = gtk_combo_box_get_active_id(c);
-                             if (self->loading_ || !id)
+                             if (self->loading_ || !gtk_combo_box_get_active_id(c))
                                  return;
-                             self->theme_.key_label_font = id;
-                             self->changed();
+                             self->store_font();
                          }),
                          this);
     }
@@ -317,7 +545,8 @@ private:
     void update_sensitivity()
     {
         if (GtkWidget* x = w("revert_button"))
-            gtk_widget_set_sensitive(x, !(theme_ == original_));
+            gtk_widget_set_sensitive(x, !(theme_ == original_) || !created_schemes_.empty() ||
+                                            !scheme_backups_.empty());
         if (GtkWidget* x = w("gradients_box"))
             gtk_widget_set_sensitive(x, theme_.key_style != KeyStyle::Flat);
         if (GtkWidget* x = w("superkey_label_size_checkbutton"))
@@ -338,6 +567,14 @@ private:
     {
         theme_ = original_;
         std::error_code ec;
+        for (const fs::path& p : created_schemes_)
+            fs::remove(p, ec);
+        created_schemes_.clear();
+        for (const auto& [file, content] : scheme_backups_)
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << content;
+        scheme_backups_.clear();
+        load_color_scheme();
+        fill_color_schemes();
         if (backup_) {
             std::ofstream(user_file_, std::ios::binary | std::ios::trunc) << *backup_;
         }
@@ -357,6 +594,10 @@ private:
     GtkBuilder* builder_ = nullptr;
     bool loading_ = false;
     std::vector<std::function<void()>> loaders_;
+    std::optional<ColorScheme> scheme_;           // the theme's color scheme, for the color buttons
+    std::vector<GtkWidget*> color_buttons_;
+    std::vector<fs::path> created_schemes_;       // removed again by Revert
+    std::map<std::string, std::string> scheme_backups_;  // custom schemes before the dialog
 };
 
 std::optional<Theme> current_theme(Application& app)

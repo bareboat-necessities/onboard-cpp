@@ -14,6 +14,10 @@
 #include "core/unicode_data.hpp"
 #include "core/us_keymap.hpp"
 
+#include <glib.h>
+#include <unistd.h>
+
+#include <cmath>
 #include <filesystem>
 
 using namespace onboard;
@@ -342,4 +346,35 @@ TEST(theme_save_roundtrip)
     loaded->filename = theme->filename;
     CHECK(*loaded == *theme);
     std::filesystem::remove(file);
+}
+
+TEST(color_scheme_edit_and_save)
+{
+    const auto cs = ColorScheme::load(fs::path(ONBOARD_SOURCE_DATA_DIR) / "themes" / "Aubergine.colors");
+    CHECK(cs.has_value());
+    ColorScheme copy = cs->clone();
+    const KeyState pressed{{"pressed", true}};
+    const KeyState normal{{"prelight", false}, {"pressed", false}, {"active", false}, {"locked", false},
+                          {"scanned", false}, {"hover", false}, {"insensitive", false}};
+    const Rgba before_normal = copy.default_key_rgba("fill", normal);
+    copy.set_default_key_rgba("fill", pressed, Rgba{1.0, 0.0, 0.0, 0.5});
+    copy.set_default_key_rgba("label", {}, Rgba{0.0, 1.0, 0.0, 1.0});
+    copy.set_layer_fill_rgba(0, Rgba{0.0, 0.0, 1.0, 0.8});
+    const fs::path file = fs::path(g_get_tmp_dir()) / ("onboard-cpp-test-" + std::to_string(getpid()) + ".colors");
+    CHECK(copy.save(file, "Edited"));
+    const auto loaded = ColorScheme::load(file);
+    CHECK(loaded.has_value());
+    CHECK_EQ(loaded->name(), std::string("Edited"));
+    const Rgba p = loaded->default_key_rgba("fill", KeyState{{"pressed", true}, {"hover", false}, {"active", false},
+                                                              {"locked", false}, {"scanned", false}});
+    CHECK(std::abs(p.r - 1.0) < 0.01 && p.g < 0.01 && std::abs(p.a - 0.5) < 0.01);
+    const Rgba n = loaded->default_key_rgba("fill", normal);
+    CHECK(std::abs(n.r - before_normal.r) < 0.01);  // other states untouched
+    const Rgba l = loaded->default_key_rgba("label", normal);
+    CHECK(l.g > 0.99 && l.r < 0.01);
+    const Rgba bg = loaded->layer_fill_rgba(0);
+    CHECK(bg.b > 0.99 && std::abs(bg.a - 0.8) < 0.01);
+    // the rest survives: other layers and key groups
+    CHECK(loaded->layer_fill_rgba(1) == cs->layer_fill_rgba(1));
+    fs::remove(file);
 }

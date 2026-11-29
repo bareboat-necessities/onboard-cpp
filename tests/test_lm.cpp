@@ -11,6 +11,7 @@
 
 #include <glib.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 

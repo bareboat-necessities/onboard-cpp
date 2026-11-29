@@ -14,6 +14,7 @@
 #include <glib.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 

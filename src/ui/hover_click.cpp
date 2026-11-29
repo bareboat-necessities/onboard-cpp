@@ -8,6 +8,7 @@
 #include "keyboard_window.hpp"
 #include "platform/key_synth.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 

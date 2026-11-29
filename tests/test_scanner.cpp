@@ -12,6 +12,7 @@
 
 #include <glib.h>
 
+#include <algorithm>
 #include <filesystem>
 
 using namespace onboard;

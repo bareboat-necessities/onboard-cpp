@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <unordered_map>
 #include <numeric>
 
 namespace onboard::lm {
@@ -658,6 +659,7 @@ bool DynamicModel::load(const fs::path& file, std::string* error)
 
     enum class State { Begin, Counts, NGramsHead, NGrams, Done } state = State::Begin;
     std::vector<int> counts;
+    std::vector<bool> levels_read;  // sections that were there, with their declared counts
     int level = 0;
     int new_order = 0;
     std::vector<std::string> unigram_words;
@@ -700,6 +702,8 @@ bool DynamicModel::load(const fs::path& file, std::string* error)
                 if (read_at_level != expected)
                     return fail("unexpected n-gram count for level " + std::to_string(level) + ": expected " +
                                 std::to_string(expected) + ", read " + std::to_string(read_at_level));
+                levels_read.resize(counts.size());
+                levels_read[static_cast<std::size_t>(level - 1)] = true;
                 state = State::NGramsHead;
             }
             else {
@@ -767,6 +771,10 @@ bool DynamicModel::load(const fs::path& file, std::string* error)
         }
         if (state == State::NGramsHead) {
             if (toks[0].starts_with("\\end\\")) {
+                levels_read.resize(counts.size());
+                for (std::size_t i = 0; i < counts.size(); ++i)
+                    if (counts[i] > 0 && !levels_read[i])
+                        return fail("missing section of " + std::to_string(i + 1) + "-grams");
                 state = State::Done;
                 break;
             }
@@ -866,20 +874,29 @@ int read_order(const fs::path& file)
 std::vector<Prediction> overlay_predict(std::span<const DynamicModel* const> models,
                                         const std::vector<std::string>& context, int limit, uint32_t options)
 {
-    std::map<std::string, double> merged;
+    // A later model overrides the probability of every word it knows, also
+    // of words outside its own best ones: each model returns all of its
+    // candidates, the limit applies to the merged result.
+    std::unordered_map<std::string, double> merged;
     for (const DynamicModel* m : models)
         if (m)
-            for (Prediction& p : m->predict(context, limit, options))
-                merged[std::move(p.word)] = p.p;  // later models override
+            for (Prediction& p : m->predict(context, -1, options | Options::NO_SORT))
+                merged.insert_or_assign(std::move(p.word), p.p);
     std::vector<Prediction> results;
     results.reserve(merged.size());
     for (auto& [word, p] : merged)
         results.push_back({word, p});
-    if (!(options & Options::NO_SORT))
-        std::stable_sort(results.begin(), results.end(),
-                         [](const Prediction& a, const Prediction& b) { return a.p > b.p; });
-    if (limit >= 0 && static_cast<std::size_t>(limit) < results.size())
+    // by probability, equal ones alphabetically: independent of the hash order
+    auto better = [](const Prediction& a, const Prediction& b) { return a.p != b.p ? a.p > b.p : a.word < b.word; };
+    const bool sort = !(options & Options::NO_SORT);
+    if (limit >= 0 && static_cast<std::size_t>(limit) < results.size()) {
+        if (sort)
+            std::partial_sort(results.begin(), results.begin() + limit, results.end(), better);
         results.resize(static_cast<std::size_t>(limit));
+    }
+    else if (sort) {
+        std::sort(results.begin(), results.end(), better);
+    }
     return results;
 }
 

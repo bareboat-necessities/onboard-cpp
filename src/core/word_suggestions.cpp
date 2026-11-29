@@ -485,8 +485,9 @@ void WordSuggestions::update_predictor()
         prediction_choices_.clear();
         correction_choices_.clear();
     }
-    if (spell_checker_ && is_enabled() && settings_.spelling_suggestions_enabled &&
-        spell_checker_language_ != language()) {
+    const bool needs_spelling =
+        settings_.spelling_suggestions_enabled || settings_.auto_correction || settings_.auto_capitalization;
+    if (spell_checker_ && is_enabled() && needs_spelling && spell_checker_language_ != language()) {
         spell_checker_language_ = language();
         if (!spell_checker_->set_language(spell_checker_language_))
             OB_INFO(LOG, "no spelling dictionary for ", spell_checker_language_);
@@ -521,6 +522,7 @@ std::optional<WordSuggestions::Context> WordSuggestions::current_context()
             c.before = context_tail(st->before);
             c.begin_of_text = st->begin_of_text && utf8_chars(st->before) <= CONTEXT_CHARS;
             c.from_atspi = true;
+            c.has_selection = !st->selection.empty();
             return c;
         }
     }
@@ -730,7 +732,10 @@ bool WordSuggestions::can_learn(bool from_atspi) const
 
 void WordSuggestions::learn_completed_word(const std::string& context_with_word, bool from_atspi)
 {
-    if (!predictor_)
+    // Typed text is learned, even only for the session, when AT-SPI tells
+    // what was typed into and that it isn't a password entry. Chosen
+    // suggestions are learned in insert_choice().
+    if (!predictor_ || !from_atspi)
         return;
     std::vector<std::string> tokens = lm::token_texts(lm::tokenize_text(context_with_word));
     for (std::string& t : tokens)  // like WPEngine.learn_text()
@@ -745,7 +750,8 @@ void WordSuggestions::auto_correct_before_separator()
     if (!spell_checker_ || !(settings_.auto_correction || settings_.auto_capitalization))
         return;
     auto ctx = current_context();
-    if (!ctx || !ends_with_word_char(ctx->before))
+    // With a selection the first BackSpace would remove it, not the word.
+    if (!ctx || ctx->has_selection || !ends_with_word_char(ctx->before))
         return;
     const auto tokens = lm::tokenize_text(ctx->before);
     if (tokens.empty() || tokens.back().end != ctx->before.size() || tokens.back().text.starts_with('<'))

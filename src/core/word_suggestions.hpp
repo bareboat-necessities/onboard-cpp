@@ -176,6 +176,7 @@ private:
         std::string before;
         bool begin_of_text = false;
         bool from_atspi = false;
+        bool has_selection = false;  // text is selected after 'before'
     };
     std::optional<Context> current_context();
     std::vector<LayoutPanel*> wordlist_panels() const;

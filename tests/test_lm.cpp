@@ -194,6 +194,14 @@ TEST(dynamic_model_save_load_roundtrip)
     CHECK(!bad.load(file, &error));
     CHECK(bad.load_error);
     CHECK(!error.empty());
+
+    // a declared section that isn't there
+    std::ofstream(file) << "\\data\\\nngram 1=1\nngram 2=1\n\n\\1-grams:\n3 a\n\n\\end\\\n";
+    DynamicModel partial(2);
+    error.clear();
+    CHECK(!partial.load(file, &error));
+    CHECK(partial.load_error);
+    CHECK(error.find("2-grams") != std::string::npos);
     fs::remove(file);
 }
 
@@ -222,4 +230,25 @@ TEST(overlay_prefers_later_models)
     const auto p = overlay_predict(models, {"ho"}, -1, 0);
     CHECK_EQ(p.size(), 3u);
     CHECK_EQ(p[0].word, std::string("horse"));  // the user's probability wins
+}
+
+TEST(overlay_limit_applies_after_the_overrides)
+{
+    // the user model knows "apple" but doesn't rank it among its best
+    DynamicModel system(1), user(1);
+    for (int i = 0; i < 1000; ++i)
+        system.count_ngram(std::vector<std::string_view>{"apple"});
+    system.count_ngram(std::vector<std::string_view>{"apricot"});
+    user.count_ngram(std::vector<std::string_view>{"apple"});
+    for (int i = 0; i < 10; ++i) {
+        user.count_ngram(std::vector<std::string_view>{"apricot"});
+        user.count_ngram(std::vector<std::string_view>{"avocado"});
+    }
+    const DynamicModel* models[] = {&system, &user};
+    const auto best = overlay_predict(models, {"a"}, 1, 0);
+    CHECK_EQ(best.size(), 1u);
+    CHECK(!best.empty() && best[0].word != "apple");
+    const auto all = overlay_predict(models, {"a"}, -1, 0);
+    CHECK_EQ(all.size(), 3u);
+    CHECK_EQ(all.back().word, std::string("apple"));
 }

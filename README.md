@@ -251,9 +251,9 @@ Each stable tag publishes `onboard-cpp` for Debian Bookworm and Trixie on
 Debian images, then installs the binaries in fresh images alongside Debian's
 `onboard`. CI also runs the unit tests and the X11 end-to-end suite.
 
-[`embarcos-pkg.json`](embarcos-pkg.json) is maintained by hand. It records the
-repository URL, the exact release tag selected for the EmbarcOS mirror,
-and the project's display name and description.
+[`embarcos-pkg.json`](embarcos-pkg.json) is maintained by hand. It uses
+`schema_version` 1 and records the repository URL, the exact release tag
+selected for the EmbarcOS mirror, and the project's display name and description.
 
 For a release, advance the version in `CMakeLists.txt` and
 `debian/changelog` and update `release_tag` in `embarcos-pkg.json`.

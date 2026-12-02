@@ -38,7 +38,8 @@ VERSION = re.compile(r"[0-9A-Za-z.+:~-]+", re.ASCII)
 GIT_OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.ASCII)
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 MANIFEST_KEYS = {"schema", "repository", "tag", "source_commit", "packages"}
-MARKER_KEYS = {"url", "release_tag", "name", "description"}
+MARKER_TEXT_FIELDS = ("url", "release_tag", "name", "description")
+MARKER_KEYS = {"schema_version", *MARKER_TEXT_FIELDS}
 PACKAGE_KEYS = {"asset", "suite", "package", "version", "architecture", "size", "sha256"}
 
 
@@ -108,7 +109,11 @@ def load_marker(path):
     marker = json.loads(path.read_bytes(), object_pairs_hook=json_pairs)
     fail_unless(isinstance(marker, dict) and marker.keys() == MARKER_KEYS,
                 f"Invalid package marker fields in {path}")
-    for field, value in marker.items():
+    version = marker["schema_version"]
+    fail_unless(type(version) is int and version == 1,
+                "Expected package marker schema_version to be the integer 1")
+    for field in MARKER_TEXT_FIELDS:
+        value = marker[field]
         fail_unless(isinstance(value, str) and value and value == value.strip(),
                     f"Expected a nonempty string for package marker {field}")
     validate_repository(marker["url"])

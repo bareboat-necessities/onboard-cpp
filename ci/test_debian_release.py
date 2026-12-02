@@ -113,7 +113,7 @@ class PublisherTests(unittest.TestCase):
         self.publish_args = argparse.Namespace(directory=self.staged, notes_file=self.notes,
                                                title="Example", require_package=self.flags.require_package)
         self.marker_path = self.root / "embarcos-pkg.json"
-        self.marker = {"url": f"https://github.com/{self.flags.repository}",
+        self.marker = {"schema_version": 1, "url": f"https://github.com/{self.flags.repository}",
                        "release_tag": self.flags.tag, "name": "Example",
                        "description": "A package test fixture."}
         self.marker_path.write_text(json.dumps(self.marker))
@@ -194,6 +194,12 @@ class PublisherTests(unittest.TestCase):
         ):
             self.marker_path.write_text(json.dumps({**self.marker, field: value}))
             with self.subTest(field=field, value=value), self.assertRaisesRegex(release.ReleaseError, error):
+                release.load_marker(self.marker_path)
+
+    def test_marker_requires_integer_schema_version_one(self):
+        for version in (True, 1.0, "1", 2):
+            self.marker_path.write_text(json.dumps({**self.marker, "schema_version": version}))
+            with self.subTest(version=version), self.assertRaisesRegex(release.ReleaseError, "schema_version"):
                 release.load_marker(self.marker_path)
 
     def test_reject_malformed_and_untrusted_entries(self):

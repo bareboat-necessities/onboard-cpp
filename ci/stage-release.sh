@@ -54,4 +54,4 @@ done
 
 python3 ci/debian_release.py stage \
     --repository "$repository" --tag "$tag" --source-commit "$source_commit" \
-    --require-package onboard-cpp "${stage_args[@]}" --output "$output"
+    "${stage_args[@]}" --output "$output"

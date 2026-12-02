@@ -251,6 +251,11 @@ Each stable tag publishes `onboard-cpp` for Debian Bookworm and Trixie on
 Debian images, then installs the binaries in fresh images alongside Debian's
 `onboard`. CI also runs the unit tests and the X11 end-to-end suite.
 
+[`debian-package-spec.json`](debian-package-spec.json) declares the repository,
+manifest asset, supported targets and binary packages. The release workflow
+validates the staged binaries against this file. The EmbarcOS mirror reads
+the declaration from the default branch and the released source commit.
+
 For a release, advance the version in `CMakeLists.txt` and
 `debian/changelog`, then tag the reviewed commit with the matching
 `vX.Y.Z`. The build assigns that version with `+deb12u1` for Bookworm
@@ -277,7 +282,7 @@ To assemble downloaded matrix artifacts locally, extract them under
 
 ```sh
 ci/stage-release.sh dist release
-python3 ci/debian_release.py verify release --require-package onboard-cpp
+python3 ci/debian_release.py verify release
 python3 -m unittest discover -s ci -v
 ```
 

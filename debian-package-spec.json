@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/bareboat-necessities/onboard-cpp",
+  "manifest": "debian-packages.json",
+  "suites": ["bookworm", "trixie"],
+  "architectures": ["amd64", "arm64", "armhf"],
+  "packages": {
+    "onboard-cpp": "any"
+  }
+}

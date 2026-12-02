@@ -112,6 +112,12 @@ class PublisherTests(unittest.TestCase):
         )
         self.publish_args = argparse.Namespace(directory=self.staged, notes_file=self.notes,
                                                title="Example", require_package=self.flags.require_package)
+        self.spec_path = self.root / "debian-package-spec.json"
+        self.spec = {"schema": 1, "repository": f"https://github.com/{self.flags.repository}",
+                     "manifest": release.MANIFEST, "suites": list(release.SUITES),
+                     "architectures": sorted(release.ARCHITECTURES),
+                     "packages": {"example": "any", "example-session": "all"}}
+        self.spec_path.write_text(json.dumps(self.spec))
         for suite, deb_number in (("bookworm", 12), ("trixie", 13)):
             version = f"1.0.0-1+deb{deb_number}u1"
             for arch in ("amd64", "arm64", "armhf"):
@@ -154,6 +160,28 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, "Incomplete target coverage"):
             release.stage(self.flags)
         self.assertFalse(self.staged.exists())
+
+    def test_source_spec_governs_staging_and_publication(self):
+        spec = release.load_spec(self.spec_path)
+        self.flags.source_commit = "1" * 64
+        release.stage(self.flags, spec)
+        api = FakeGitHub()
+        for field, value, error in (
+            ("repository", "https://github.com/example/different", "Manifest repository"),
+            ("packages", {"example": "any"}, "Manifest packages"),
+            ("packages", {"example": "any", "example-session": "any"}, "Architecture coverage"),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(release.ReleaseError, error):
+                release.publish(self.publish_args, api, {**spec, field: value})
+        self.assertEqual(api.events, [])
+        release.publish(self.publish_args, api, spec)
+        self.assertIn(("verify-tag", self.flags.tag, "1" * 64), api.events)
+
+    def test_source_spec_rejects_incomplete_targets(self):
+        invalid = {**self.spec, "architectures": ["amd64", "arm64", "arm64"]}
+        self.spec_path.write_text(json.dumps(invalid))
+        with self.assertRaisesRegex(release.ReleaseError, "Source spec architectures"):
+            release.load_spec(self.spec_path)
 
     def test_reject_malformed_and_untrusted_entries(self):
         release.stage(self.flags)

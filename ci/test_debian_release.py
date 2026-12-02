@@ -52,7 +52,7 @@ class FakeGitHub:
             raise release.GitHubError("asset exists", status=422)
         interrupted_starter = self.starter_upload == name
         contents = path.read_bytes() if not interrupted_starter else b""
-        asset = {"id": asset_id, "name": actual_name, "label": release.LABEL_PREFIX + name,
+        asset = {"id": asset_id, "name": actual_name, "label": name,
                  "size": len(contents), "state": "starter" if interrupted_starter else "uploaded"}
         if self.api_digest:
             asset["digest"] = "sha256:" + hashlib.sha256(contents).hexdigest()
@@ -148,7 +148,7 @@ class PublisherTests(unittest.TestCase):
                        "description": "A package test fixture."}
         self.marker_path.write_text(json.dumps(self.marker))
         for suite, deb_number in (("bookworm", 12), ("trixie", 13)):
-            version = f"1.0.0-1+deb{deb_number}u1"
+            version = f"1.0.0-1+deb{deb_number}u1+202612021936"
             for arch in ("amd64", "arm64", "armhf"):
                 self.build(suite, "example", arch, version)
             self.build(suite, "example-session", "all", version)
@@ -269,6 +269,8 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual({item["asset"] for item in uploaded_packages},
                          {name for name in api.uploaded if "-dbgsym" not in name and name.endswith(".deb")})
         self.assertTrue(all("+" not in item["asset"] and "+" in item["version"] for item in uploaded_packages))
+        self.assertTrue(all(item["version"].endswith("+202612021936") for item in uploaded_packages))
+        self.assertTrue(all(not asset["label"].startswith("debian-release:") for asset in api.uploaded.values()))
         checksums = api.contents[api.uploaded[release.CHECKSUMS]["id"]].decode()
         self.assertEqual({line.split("  ", 1)[1] for line in checksums.splitlines()},
                          api.uploaded.keys() - {release.CHECKSUMS})
@@ -325,6 +327,7 @@ class PublisherTests(unittest.TestCase):
         manifest, files, _ = release.verify(self.staged)
         name = manifest["packages"][0]["asset"]
         existing = api.upload(7, name, files[name])
+        existing["label"] = release.LEGACY_LABEL_PREFIX + name
         api.events.clear()
         release.publish(self.publish_args, api)
         self.assertEqual(api.uploaded[existing["name"]]["id"], existing["id"])

@@ -258,13 +258,14 @@ selected for the EmbarcOS mirror, and the project's display name and description
 For a release, advance the version in `CMakeLists.txt` and
 `debian/changelog` and update `release_tag` in `embarcos-pkg.json`.
 Tag the reviewed commit with that same `vX.Y.Z`. Tag builds and publication
-check the marker against the release. The build assigns that version with
-`+deb12u1` for Bookworm and `+deb13u1` for Trixie. The first release uses
-`0.4.2+deb12u1` and `0.4.2+deb13u1`. Both upgrade the corresponding published
-`0.4.1+ci21~bookworm` and `0.4.1+ci21~trixie` versions under Debian
-ordering. Advance the patch release for a packaging-only change that
-produces new bytes. The build uses the tagged commit timestamp for the
-generated changelog and Debian build date.
+check the marker against the release. The build appends
+`+deb12u1+YYYYMMDDHHmm` for Bookworm and `+deb13u1+YYYYMMDDHHmm` for Trixie.
+The timestamp comes from the tagged source commit in UTC, so it agrees across
+all architectures and retries. For example,
+`onboard-cpp_0.4.3+deb13u1+202612021936_amd64.deb` upgrades the corresponding
+Trixie package with version `0.4.2+deb13u1`. Advance the patch release for a
+packaging-only change that produces new bytes. The build uses the same commit
+timestamp for the generated changelog and Debian build date.
 
 The workflow validates all six build outputs before it publishes the
 draft release. Open the `onboard-cpp-debian-release` artifact in Actions

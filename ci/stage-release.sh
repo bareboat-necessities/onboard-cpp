@@ -3,10 +3,13 @@
 set -euo pipefail
 shopt -s nullglob
 
+source "$(dirname "$0")/debian-version.sh"
+
 artifacts=${1:?artifact directory required}
 output=${2:?output directory required}
 repository=${GITHUB_REPOSITORY:-bareboat-necessities/onboard-cpp}
 source_commit=$(git rev-parse HEAD)
+source_epoch=$(git show -s --format=%ct "$source_commit")
 source_version=$(dpkg-parsechangelog -S Version)
 tag="v$source_version"
 if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "${GITHUB_REF_NAME:-}" != "$tag" ]; then
@@ -20,10 +23,7 @@ stage_args=()
 for suite in bookworm trixie; do
     mkdir "$scratch/$suite"
     stage_args+=(--suite-dir "$suite=$scratch/$suite")
-    case "$suite" in
-        bookworm) package_version="$source_version+deb12u1" ;;
-        trixie) package_version="$source_version+deb13u1" ;;
-    esac
+    package_version="$source_version$(debian_version_suffix "$suite" "$source_epoch")"
     for arch in amd64 arm64 armhf; do
         directory="$artifacts/onboard-cpp_${suite}_${arch}"
         stem="onboard-cpp_${package_version}_${arch}"

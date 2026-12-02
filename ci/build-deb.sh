@@ -6,11 +6,14 @@
 # Environment:
 #   DEBIAN_SUITE and DEBIAN_ARCHITECTURE  require this official build target
 #                   and stamp a suite-specific package version; set both
-#   SOURCE_DATE_EPOCH  source commit timestamp for deterministic build dates
+#   SOURCE_DATE_EPOCH  source commit timestamp required for official builds
+#                      to set deterministic package versions and build dates
 #   VERSION_SUFFIX  appended to the version in debian/changelog
 #                   for custom builds without DEBIAN_SUITE
-#   OUT_DIR         where the binaries and .buildinfo go (default: dist)
+#   OUT_DIR         where the Debian build artifacts go (default: dist)
 set -euo pipefail
+
+source "$(dirname "$0")/debian-version.sh"
 
 export DEBIAN_FRONTEND=noninteractive
 OUT_DIR=${OUT_DIR:-dist}
@@ -24,11 +27,7 @@ if [ -n "${DEBIAN_SUITE:-}${DEBIAN_ARCHITECTURE:-}" ]; then
         echo "Expected target ${DEBIAN_SUITE:-unset}/${DEBIAN_ARCHITECTURE:-unset}, found $codename/$architecture; omit VERSION_SUFFIX for official builds" >&2
         exit 1
     fi
-    case "$codename" in
-        bookworm) suffix=+deb12u1 ;;
-        trixie) suffix=+deb13u1 ;;
-        *) echo "Unsupported Debian suite: $codename" >&2; exit 1 ;;
-    esac
+    suffix=$(debian_version_suffix "$codename" "${SOURCE_DATE_EPOCH:-}")
     case "$architecture" in
         amd64|arm64|armhf) ;;
         *) echo "Unsupported Debian architecture: $architecture" >&2; exit 1 ;;
@@ -36,14 +35,18 @@ if [ -n "${DEBIAN_SUITE:-}${DEBIAN_ARCHITECTURE:-}" ]; then
 fi
 
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends devscripts equivs build-essential >/dev/null
+build_tools=(devscripts equivs build-essential)
+if [ -n "${DEBIAN_SUITE:-}" ] && [ "$architecture" = amd64 ]; then
+    build_tools+=(git)
+fi
+apt-get install -y -qq --no-install-recommends "${build_tools[@]}" >/dev/null
 mk-build-deps --install --remove \
     --tool "apt-get -y -qq --no-install-recommends -o Debug::pkgProblemResolver=yes" debian/control
 
 version="$(dpkg-parsechangelog -S Version)$suffix"
 dpkg --validate-version "$version"
 if [ -n "${DEBIAN_SUITE:-}" ]; then
-    previous_version="0.4.1+ci21~$codename"
+    previous_version="0.4.2+$(debian_suite_revision "$codename")"
     if ! dpkg --compare-versions "$version" gt "$previous_version"; then
         echo "$version must upgrade the published $previous_version" >&2
         exit 1
@@ -67,6 +70,9 @@ if [ -n "$suffix" ]; then
     } > debian/changelog
 fi
 
+if [ -n "${DEBIAN_SUITE:-}" ] && [ "$architecture" = amd64 ]; then
+    bash ci/build-source-deb.sh "$OUT_DIR"
+fi
 dpkg-buildpackage -us -uc -b
 
 artifact_version=${version#*:}

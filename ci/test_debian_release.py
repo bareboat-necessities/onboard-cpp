@@ -148,7 +148,7 @@ class PublisherTests(unittest.TestCase):
                        "description": "A package test fixture."}
         self.marker_path.write_text(json.dumps(self.marker))
         for suite, deb_number in (("bookworm", 12), ("trixie", 13)):
-            version = f"1.0.0-1+deb{deb_number}u1"
+            version = f"1.0.0-1+deb{deb_number}u1+202612021936"
             for arch in ("amd64", "arm64", "armhf"):
                 self.build(suite, "example", arch, version)
             self.build(suite, "example-session", "all", version)
@@ -269,6 +269,11 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual({item["asset"] for item in uploaded_packages},
                          {name for name in api.uploaded if "-dbgsym" not in name and name.endswith(".deb")})
         self.assertTrue(all("+" not in item["asset"] and "+" in item["version"] for item in uploaded_packages))
+        for item in uploaded_packages:
+            with self.subTest(asset=item["asset"]):
+                self.assertTrue(item["version"].endswith("+202612021936"))
+                self.assertTrue(api.uploaded[item["asset"]]["label"].startswith(release.LABEL_PREFIX))
+                self.assertFalse(item["asset"].startswith(release.LABEL_PREFIX))
         checksums = api.contents[api.uploaded[release.CHECKSUMS]["id"]].decode()
         self.assertEqual({line.split("  ", 1)[1] for line in checksums.splitlines()},
                          api.uploaded.keys() - {release.CHECKSUMS})

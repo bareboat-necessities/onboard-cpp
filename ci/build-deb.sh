@@ -4,42 +4,80 @@
 #   docker run --rm -v "$PWD":/src -w /src debian:bookworm ci/build-deb.sh
 #
 # Environment:
+#   DEBIAN_SUITE and DEBIAN_ARCHITECTURE  require this official build target
+#                   and stamp a suite-specific package version; set both
+#   SOURCE_DATE_EPOCH  source commit timestamp for deterministic build dates
 #   VERSION_SUFFIX  appended to the version in debian/changelog
-#                   (e.g. "+ci42~bookworm"); the changelog is left alone if unset
-#   OUT_DIR         where the .deb files go (default: dist)
+#                   for custom builds without DEBIAN_SUITE
+#   OUT_DIR         where the binaries and .buildinfo go (default: dist)
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 OUT_DIR=${OUT_DIR:-dist}
+codename=$(. /etc/os-release && echo "${VERSION_CODENAME:-unstable}")
+architecture=$(dpkg --print-architecture)
+suffix=${VERSION_SUFFIX:-}
+
+if [ -n "${DEBIAN_SUITE:-}${DEBIAN_ARCHITECTURE:-}" ]; then
+    if [ -n "$suffix" ] || [ "${DEBIAN_SUITE:-}" != "$codename" ] ||
+        [ "${DEBIAN_ARCHITECTURE:-}" != "$architecture" ]; then
+        echo "Expected target ${DEBIAN_SUITE:-unset}/${DEBIAN_ARCHITECTURE:-unset}, found $codename/$architecture; omit VERSION_SUFFIX for official builds" >&2
+        exit 1
+    fi
+    case "$codename" in
+        bookworm) suffix=+deb12u1 ;;
+        trixie) suffix=+deb13u1 ;;
+        *) echo "Unsupported Debian suite: $codename" >&2; exit 1 ;;
+    esac
+    case "$architecture" in
+        amd64|arm64|armhf) ;;
+        *) echo "Unsupported Debian architecture: $architecture" >&2; exit 1 ;;
+    esac
+fi
 
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends devscripts equivs build-essential >/dev/null
 mk-build-deps --install --remove \
     --tool "apt-get -y -qq --no-install-recommends -o Debug::pkgProblemResolver=yes" debian/control
 
-if [ -n "${VERSION_SUFFIX:-}" ]; then
-    version="$(dpkg-parsechangelog -S Version)${VERSION_SUFFIX}"
-    codename=$(. /etc/os-release && echo "${VERSION_CODENAME:-unstable}")
+version="$(dpkg-parsechangelog -S Version)$suffix"
+dpkg --validate-version "$version"
+if [ -n "${DEBIAN_SUITE:-}" ]; then
+    previous_version="0.4.1+ci21~$codename"
+    if ! dpkg --compare-versions "$version" gt "$previous_version"; then
+        echo "$version must upgrade the published $previous_version" >&2
+        exit 1
+    fi
+fi
+
+if [ -n "$suffix" ]; then
+    original_changelog=$(mktemp)
+    cp debian/changelog "$original_changelog"
+    trap 'cp "$original_changelog" debian/changelog; rm -f "$original_changelog"' EXIT
+    maintainer=$(dpkg-parsechangelog -S Maintainer)
+    build_date=$(date -u -R -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}")
     {
         echo "onboard-cpp (${version}) ${codename}; urgency=medium"
         echo
         echo "  * Automated build${GITHUB_SHA:+ of ${GITHUB_SHA:0:12}}."
         echo
-        echo " -- $(dpkg-parsechangelog -S Maintainer)  $(date -R)"
+        echo " -- $maintainer  $build_date"
         echo
-        cat debian/changelog
-    } > debian/changelog.ci
-    mv debian/changelog.ci debian/changelog
+        cat "$original_changelog"
+    } > debian/changelog
 fi
 
 dpkg-buildpackage -us -uc -b
 
+artifact_version=${version#*:}
 mkdir -p "$OUT_DIR"
-for f in ../onboard-cpp*_*.deb ../onboard-cpp*_*.ddeb; do
-    [ -e "$f" ] || continue
-    case $f in
-        *-dbgsym_*) mkdir -p "$OUT_DIR/dbgsym" && mv "$f" "$OUT_DIR/dbgsym/" ;;
-        *) mv "$f" "$OUT_DIR/" ;;
-    esac
+mv "../onboard-cpp_${artifact_version}_${architecture}.deb" \
+   "../onboard-cpp_${artifact_version}_${architecture}.buildinfo" "$OUT_DIR/"
+for extension in deb ddeb; do
+    debug="../onboard-cpp-dbgsym_${artifact_version}_${architecture}.$extension"
+    if [ -f "$debug" ]; then
+        mkdir -p "$OUT_DIR/dbgsym"
+        mv "$debug" "$OUT_DIR/dbgsym/"
+    fi
 done
 ls -l "$OUT_DIR"

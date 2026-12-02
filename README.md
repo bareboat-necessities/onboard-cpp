@@ -244,6 +244,50 @@ dpkg-buildpackage -us -uc -b     # → ../onboard-cpp_*.deb
 `tests/e2e/run.sh` runs the keyboard under Xvfb, taps keys and checks what an
 X11 client receives (see the comment at the top of the script).
 
+### Debian releases
+
+Each stable tag publishes `onboard-cpp` for Debian Bookworm and Trixie on
+`amd64`, `arm64` and `armhf`. CI builds in the corresponding official
+Debian images, then installs the binaries in fresh images alongside Debian's
+`onboard`. CI also runs the unit tests and the X11 end-to-end suite.
+
+For a release, advance the version in `CMakeLists.txt` and
+`debian/changelog`, then tag the reviewed commit with the matching
+`vX.Y.Z`. The build assigns that version with `+deb12u1` for Bookworm
+and `+deb13u1` for Trixie. The first release uses `0.4.2+deb12u1` and
+`0.4.2+deb13u1`. Both upgrade the corresponding published
+`0.4.1+ci21~bookworm` and `0.4.1+ci21~trixie` versions under Debian
+ordering. Advance the patch release for a packaging-only change that
+produces new bytes. The build uses the tagged commit timestamp for the
+generated changelog and Debian build date.
+
+The workflow validates all six build outputs before it publishes the
+draft release. Open the `onboard-cpp-debian-release` artifact in Actions
+to inspect the same staged payload on a pull request or tag build. It
+contains the packages, `debian-packages.json`, `SHA256SUMS`, and one
+`.buildinfo` per target. The manifest contains the exact source commit
+and each package's suite, internal version, architecture, and digest.
+The release records the actual asset filenames from GitHub and links
+to the tagged source. Debug packages are excluded from distribution.
+The manifest is consumed by the
+[EmbarcOS Debian mirror](https://github.com/EmbarcOS/embarcos-repo-deb).
+
+To assemble downloaded matrix artifacts locally, extract them under
+`dist/onboard-cpp_<suite>_<architecture>/` and run:
+
+```sh
+ci/stage-release.sh dist release
+python3 ci/debian_release.py verify release --require-package onboard-cpp
+python3 -m unittest discover -s ci -v
+```
+
+An interrupted tag workflow can resume an incomplete draft by verifying
+existing assets and uploading missing ones. A completed release with the
+same bytes is a no-op. A content conflict fails publication and requires a
+new version and tag. Maintainers grant the tag workflow `contents: write`
+to publish releases. Builds, tests, and pull-request staging use read
+access.
+
 ### Source layout
 
 | Directory       | Contents                                                        |

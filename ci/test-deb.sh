@@ -6,9 +6,16 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -qq
+apt-get install -y -qq --no-install-recommends onboard >/dev/null
+input_group=$(getent group input || test "$?" -eq 2)
 apt-get install -y -qq --no-install-recommends "$@" >/dev/null
 
 set -x
+test "$(dpkg-query -S /usr/bin/onboard)" = 'onboard: /usr/bin/onboard'
+test "$(dpkg-query -S /usr/bin/onboard-cpp)" = 'onboard-cpp: /usr/bin/onboard-cpp'
+test -x /usr/bin/onboard
+test "$(getent group input || test "$?" -eq 2)" = "$input_group"
+test ! -e /etc/xdg/autostart/onboard-cpp.desktop
 onboard-cpp --version
 onboard-cpp --list-layouts | grep -q '^Compact'
 onboard-cpp --list-themes | grep -q '^Nightshade'

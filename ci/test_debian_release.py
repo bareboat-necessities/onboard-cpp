@@ -92,6 +92,35 @@ class FakeGitHub:
         return self.release.copy()
 
 
+class ReleaseLookupTests(unittest.TestCase):
+    def setUp(self):
+        self.api = release.GitHub("https://github.com/bareboat-necessities/example", "fixture-token")
+
+    def test_published_release_uses_exact_tag_even_if_list_is_stale(self):
+        published = {"id": 7, "tag_name": "v1.0.0", "draft": False, "prerelease": False}
+        with (patch.object(self.api, "get", return_value=published) as get,
+              patch.object(self.api, "pages", return_value=[]) as pages):
+            self.assertEqual(self.api.find_release("v1.0.0"), published)
+        get.assert_called_once_with(f"{self.api.prefix}/releases/tags/v1.0.0")
+        pages.assert_not_called()
+
+    def test_missing_public_tag_falls_back_to_existing_draft(self):
+        draft = {"id": 7, "tag_name": "v1.0.0", "draft": True, "prerelease": False}
+        not_found = release.GitHubError("release not found", status=404)
+        with (patch.object(self.api, "get", side_effect=not_found),
+              patch.object(self.api, "pages", return_value=[draft]) as pages):
+            self.assertEqual(self.api.find_release("v1.0.0"), draft)
+        pages.assert_called_once_with(f"{self.api.prefix}/releases")
+
+    def test_lookup_does_not_hide_permission_error(self):
+        denied = release.GitHubError("permission denied", status=403)
+        with (patch.object(self.api, "get", side_effect=denied),
+              patch.object(self.api, "pages") as pages,
+              self.assertRaisesRegex(release.GitHubError, "permission denied")):
+            self.api.find_release("v1.0.0")
+        pages.assert_not_called()
+
+
 class PublisherTests(unittest.TestCase):
     def setUp(self):
         quiet = self.enterContext(redirect_stdout(io.StringIO()))

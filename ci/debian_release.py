@@ -385,6 +385,17 @@ class GitHub:
         raise ReleaseError(f"GitHub pagination limit exceeded at {endpoint}")
 
     def find_release(self, tag):
+        endpoint = f"{self.prefix}/releases/tags/{quote(tag, safe='')}"
+        try:
+            published = self.get(endpoint)
+        except GitHubError as error:
+            if error.status != 404:
+                raise
+        else:
+            fail_unless(isinstance(published, dict) and published.get("tag_name") == tag,
+                        f"GitHub returned unexpected release metadata for tag {tag!r}")
+            return published
+        # Drafts may only be visible in the authenticated release list.
         return next((item for item in self.pages(f"{self.prefix}/releases")
                      if item["tag_name"] == tag), None)
 

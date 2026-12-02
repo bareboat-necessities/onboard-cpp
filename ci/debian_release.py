@@ -21,7 +21,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 SUITES = ("bookworm", "trixie")
 ARCHITECTURES = frozenset(("amd64", "arm64", "armhf"))
 MANIFEST = "debian-packages.json"
-SOURCE_SPEC = Path(__file__).resolve().parent.parent / "debian-package-spec.json"
+SOURCE_SPEC = Path(__file__).resolve().parent.parent / "embarcos-pkg.json"
 CHECKSUMS = "SHA256SUMS"
 MAX_ASSETS = 1000
 MAX_ASSET_SIZE = 2**31 - 1
@@ -612,7 +612,7 @@ def main():
     for command in (prepare, check, upload):
         command.add_argument("--require-package", action="append", default=[])
         command.add_argument("--spec", type=Path, default=SOURCE_SPEC,
-                             help="source declaration (defaults to debian-package-spec.json)")
+                             help="source declaration (defaults to embarcos-pkg.json)")
     args = cli.parse_args()
     try:
         spec = load_spec(args.spec)

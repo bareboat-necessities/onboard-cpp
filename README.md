@@ -251,7 +251,7 @@ Each stable tag publishes `onboard-cpp` for Debian Bookworm and Trixie on
 Debian images, then installs the binaries in fresh images alongside Debian's
 `onboard`. CI also runs the unit tests and the X11 end-to-end suite.
 
-[`debian-package-spec.json`](debian-package-spec.json) declares the repository,
+[`embarcos-pkg.json`](embarcos-pkg.json) declares the repository,
 manifest asset, supported targets and binary packages. The release workflow
 validates the staged binaries against this file. The EmbarcOS mirror reads
 the declaration from the default branch and the released source commit.

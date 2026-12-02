@@ -112,7 +112,7 @@ class PublisherTests(unittest.TestCase):
         )
         self.publish_args = argparse.Namespace(directory=self.staged, notes_file=self.notes,
                                                title="Example", require_package=self.flags.require_package)
-        self.spec_path = self.root / "debian-package-spec.json"
+        self.spec_path = self.root / "embarcos-pkg.json"
         self.spec = {"schema": 1, "repository": f"https://github.com/{self.flags.repository}",
                      "manifest": release.MANIFEST, "suites": list(release.SUITES),
                      "architectures": sorted(release.ARCHITECTURES),

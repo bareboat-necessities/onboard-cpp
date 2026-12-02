@@ -1,10 +1,6 @@
 {
-  "schema": 1,
-  "repository": "https://github.com/bareboat-necessities/onboard-cpp",
-  "manifest": "debian-packages.json",
-  "suites": ["bookworm", "trixie"],
-  "architectures": ["amd64", "arm64", "armhf"],
-  "packages": {
-    "onboard-cpp": "any"
-  }
+  "url": "https://github.com/bareboat-necessities/onboard-cpp",
+  "release_tag": "v0.4.2",
+  "name": "Onboard C++",
+  "description": "A lightweight on-screen keyboard for Linux touchscreens, based on Onboard and written in C++ with GTK 3."
 }

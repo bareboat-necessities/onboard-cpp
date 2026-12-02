@@ -112,12 +112,11 @@ class PublisherTests(unittest.TestCase):
         )
         self.publish_args = argparse.Namespace(directory=self.staged, notes_file=self.notes,
                                                title="Example", require_package=self.flags.require_package)
-        self.spec_path = self.root / "embarcos-pkg.json"
-        self.spec = {"schema": 1, "repository": f"https://github.com/{self.flags.repository}",
-                     "manifest": release.MANIFEST, "suites": list(release.SUITES),
-                     "architectures": sorted(release.ARCHITECTURES),
-                     "packages": {"example": "any", "example-session": "all"}}
-        self.spec_path.write_text(json.dumps(self.spec))
+        self.marker_path = self.root / "embarcos-pkg.json"
+        self.marker = {"url": f"https://github.com/{self.flags.repository}",
+                       "release_tag": self.flags.tag, "name": "Example",
+                       "description": "A package test fixture."}
+        self.marker_path.write_text(json.dumps(self.marker))
         for suite, deb_number in (("bookworm", 12), ("trixie", 13)):
             version = f"1.0.0-1+deb{deb_number}u1"
             for arch in ("amd64", "arm64", "armhf"):
@@ -161,27 +160,41 @@ class PublisherTests(unittest.TestCase):
             release.stage(self.flags)
         self.assertFalse(self.staged.exists())
 
-    def test_source_spec_governs_staging_and_publication(self):
-        spec = release.load_spec(self.spec_path)
+    def test_canonical_marker_governs_tagged_staging_and_publication(self):
+        marker = release.load_marker(self.marker_path)
         self.flags.source_commit = "1" * 64
-        release.stage(self.flags, spec)
+        release.stage(self.flags, marker, tagged=True)
         api = FakeGitHub()
         for field, value, error in (
-            ("repository", "https://github.com/example/different", "Manifest repository"),
-            ("packages", {"example": "any"}, "Manifest packages"),
-            ("packages", {"example": "any", "example-session": "any"}, "Architecture coverage"),
+            ("url", "https://github.com/example/different", "Release repository"),
+            ("release_tag", "v0.9.0", "Release tag"),
         ):
             with self.subTest(field=field, value=value), self.assertRaisesRegex(release.ReleaseError, error):
-                release.publish(self.publish_args, api, {**spec, field: value})
+                release.publish(self.publish_args, api, {**marker, field: value})
         self.assertEqual(api.events, [])
-        release.publish(self.publish_args, api, spec)
+        release.publish(self.publish_args, api, marker)
         self.assertIn(("verify-tag", self.flags.tag, "1" * 64), api.events)
 
-    def test_source_spec_rejects_incomplete_targets(self):
-        invalid = {**self.spec, "architectures": ["amd64", "arm64", "arm64"]}
-        self.spec_path.write_text(json.dumps(invalid))
-        with self.assertRaisesRegex(release.ReleaseError, "Source spec architectures"):
-            release.load_spec(self.spec_path)
+    def test_untagged_staging_allows_a_future_version(self):
+        marker = release.load_marker(self.marker_path)
+        self.flags.tag = "v1.0.1"
+        with self.assertRaisesRegex(release.ReleaseError, "Release tag"):
+            release.stage(self.flags, marker, tagged=True)
+        self.assertFalse(self.staged.exists())
+        release.stage(self.flags, marker)
+        manifest, _, _ = release.verify(self.staged)
+        self.assertEqual(manifest["tag"], self.flags.tag)
+
+    def test_marker_rejects_extra_fields_and_invalid_values(self):
+        for field, value, error in (
+            ("architectures", ["amd64"], "Invalid package marker fields"),
+            ("name", True, "Expected a nonempty string"),
+            ("description", " ", "Expected a nonempty string"),
+            ("release_tag", "..", "Invalid Git tag"),
+        ):
+            self.marker_path.write_text(json.dumps({**self.marker, field: value}))
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(release.ReleaseError, error):
+                release.load_marker(self.marker_path)
 
     def test_reject_malformed_and_untrusted_entries(self):
         release.stage(self.flags)

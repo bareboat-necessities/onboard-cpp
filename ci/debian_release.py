@@ -21,7 +21,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 SUITES = ("bookworm", "trixie")
 ARCHITECTURES = frozenset(("amd64", "arm64", "armhf"))
 MANIFEST = "debian-packages.json"
-SOURCE_SPEC = Path(__file__).resolve().parent.parent / "embarcos-pkg.json"
+SOURCE_MARKER = Path(__file__).resolve().parent.parent / "embarcos-pkg.json"
 CHECKSUMS = "SHA256SUMS"
 MAX_ASSETS = 1000
 MAX_ASSET_SIZE = 2**31 - 1
@@ -38,7 +38,7 @@ VERSION = re.compile(r"[0-9A-Za-z.+:~-]+", re.ASCII)
 GIT_OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.ASCII)
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 MANIFEST_KEYS = {"schema", "repository", "tag", "source_commit", "packages"}
-SPEC_KEYS = {"schema", "repository", "manifest", "suites", "architectures", "packages"}
+MARKER_KEYS = {"url", "release_tag", "name", "description"}
 PACKAGE_KEYS = {"asset", "suite", "package", "version", "architecture", "size", "sha256"}
 
 
@@ -75,14 +75,18 @@ def validate_repository(repository):
                 f"Expected a canonical GitHub repository URL, got {repository!r}")
 
 
-def validate_coordinates(repository, tag, commit):
-    validate_repository(repository)
+def validate_tag(tag):
     fail_unless(isinstance(tag, str) and 1 <= len(tag) <= 255
                 and all(ord(c) > 32 and ord(c) != 127 for c in tag),
                 f"Invalid release tag: {tag!r}")
     result = subprocess.run(["git", "check-ref-format", f"refs/tags/{tag}"], timeout=15,
                             capture_output=True)
     fail_unless(result.returncode == 0, f"Invalid Git tag: {tag!r}")
+
+
+def validate_coordinates(repository, tag, commit):
+    validate_repository(repository)
+    validate_tag(tag)
     fail_unless(matches(GIT_OBJECT_ID, commit), f"Expected full source commit SHA, got {commit!r}")
 
 
@@ -100,30 +104,25 @@ def binary_metadata(path, suite, name):
     }
 
 
-def load_spec(path):
-    spec = json.loads(path.read_bytes(), object_pairs_hook=json_pairs)
-    fail_unless(isinstance(spec, dict) and spec.keys() == SPEC_KEYS,
-                f"Invalid source spec fields in {path}")
-    fail_unless(type(spec["schema"]) is int and spec["schema"] == 1,
-                "Unsupported source spec schema")
-    validate_repository(spec["repository"])
-    fail_unless(spec["manifest"] == MANIFEST, f"Expected source spec manifest {MANIFEST}")
-    for field, values in (("suites", SUITES), ("architectures", ARCHITECTURES)):
-        actual = spec[field]
-        fail_unless(isinstance(actual, list) and len(actual) == len(values)
-                    and all(value in actual for value in values),
-                    f"Source spec {field} must be {', '.join(sorted(values))}")
-    packages = spec["packages"]
-    fail_unless(isinstance(packages, dict) and packages, "Source spec must declare packages")
-    for package, architecture in packages.items():
-        fail_unless(matches(PACKAGE_NAME, package) and not package.endswith("-dbgsym"),
-                    f"Invalid source spec package: {package!r}")
-        fail_unless(architecture in ("any", "all"),
-                    f"Expected any or all architecture for source spec package {package}")
-    return spec
+def load_marker(path):
+    marker = json.loads(path.read_bytes(), object_pairs_hook=json_pairs)
+    fail_unless(isinstance(marker, dict) and marker.keys() == MARKER_KEYS,
+                f"Invalid package marker fields in {path}")
+    for field, value in marker.items():
+        fail_unless(isinstance(value, str) and value and value == value.strip(),
+                    f"Expected a nonempty string for package marker {field}")
+    validate_repository(marker["url"])
+    validate_tag(marker["release_tag"])
+    return marker
 
 
-def validate_manifest(manifest, required=(), spec=None):
+def check_marker(marker, repository, tag=None):
+    fail_unless(repository == marker["url"], "Release repository disagrees with embarcos-pkg.json url")
+    if tag is not None:
+        fail_unless(tag == marker["release_tag"], "Release tag disagrees with embarcos-pkg.json release_tag")
+
+
+def validate_manifest(manifest, required=()):
     fail_unless(isinstance(manifest, dict) and manifest.keys() == MANIFEST_KEYS,
                 "Invalid manifest fields")
     fail_unless(type(manifest["schema"]) is int and manifest["schema"] == 1,
@@ -162,21 +161,11 @@ def validate_manifest(manifest, required=(), spec=None):
     packages = {package for _, package in by_target}
     missing = set(required) - packages
     fail_unless(not missing, f"Required distribution packages absent: {', '.join(sorted(missing))}")
-    if spec is not None:
-        fail_unless(manifest["repository"] == spec["repository"],
-                    "Manifest repository disagrees with the source spec")
-        fail_unless(packages == spec["packages"].keys(),
-                    f"Manifest packages disagree with the source spec: {', '.join(sorted(packages))}")
     for package in sorted(packages):
         for suite in SUITES:
             versions = by_target[suite, package]
             fail_unless(versions.keys() in (ARCHITECTURES, {"all"}),
                         f"Incomplete target coverage for {suite}/{package}: {sorted(versions)}")
-            if spec is not None:
-                architecture = spec["packages"][package]
-                expected = ARCHITECTURES if architecture == "any" else {"all"}
-                fail_unless(versions.keys() == expected,
-                            f"Architecture coverage for {suite}/{package} disagrees with source spec ({architecture})")
             fail_unless(len(set(versions.values())) == 1,
                         f"Architecture builds disagree on the Debian version for {suite}/{package}")
 
@@ -217,13 +206,13 @@ def verified_files(directory):
     return files
 
 
-def verify(directory, required=(), spec=None):
+def verify(directory, required=()):
     files = verified_files(directory)
     fail_unless({MANIFEST, CHECKSUMS} <= files.keys(), "Missing staged manifest or checksums")
     fail_unless(all(files[name].stat().st_size <= MAX_METADATA_SIZE for name in (MANIFEST, CHECKSUMS)),
                 "Staged manifest or checksum list exceeds size limit")
     manifest = json.loads(files[MANIFEST].read_bytes(), object_pairs_hook=json_pairs)
-    validate_manifest(manifest, required, spec)
+    validate_manifest(manifest, required)
     digests = {name: file_sha256(path) for name, path in files.items() if name != CHECKSUMS}
     fail_unless(files[CHECKSUMS].read_bytes() == checksum_bytes(digests), "Staged SHA256SUMS does not match files")
     distributed = {entry["asset"] for entry in manifest["packages"]}
@@ -256,11 +245,13 @@ def collect_sources(suite_dirs, supporting):
     return inputs + [(path, None) for path in supporting]
 
 
-def stage(args, spec=None):
+def stage(args, marker=None, *, tagged=False):
     repository = args.repository
     if not repository.startswith("https://"):
         repository = f"https://github.com/{repository}"
     validate_coordinates(repository, args.tag, args.source_commit)
+    if marker is not None:
+        check_marker(marker, repository, args.tag if tagged else None)
     inputs = collect_sources(args.suite_dir, args.asset)
     fail_unless(not args.output.exists(), f"Staging directory already exists: {args.output}")
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -294,12 +285,12 @@ def stage(args, spec=None):
                     packages.append(entry)
         manifest = {"schema": 1, "repository": repository, "tag": args.tag,
                     "source_commit": args.source_commit, "packages": sorted(packages, key=lambda x: x["asset"])}
-        validate_manifest(manifest, args.require_package, spec)
+        validate_manifest(manifest, args.require_package)
         (work / MANIFEST).write_bytes(manifest_bytes(manifest))
         files = verified_files(work)
         (work / CHECKSUMS).write_bytes(checksum_bytes(
             {name: file_sha256(path) for name, path in files.items()}))
-        verify(work, args.require_package, spec)
+        verify(work, args.require_package)
         work.rename(args.output)
     print(f"Staged and verified {len(packages)} distribution packages for {args.tag}")
 
@@ -537,8 +528,10 @@ def find_or_create_draft(api, manifest, title, notes):
             wait_retry(error, attempt)
 
 
-def publish(args, api=None, spec=None):
-    manifest, files, digests = verify(args.directory, args.require_package, spec)
+def publish(args, api=None, marker=None):
+    manifest, files, digests = verify(args.directory, args.require_package)
+    if marker is not None:
+        check_marker(marker, manifest["repository"], manifest["tag"])
     if api is None:
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         fail_unless(token, "Set GH_TOKEN or GITHUB_TOKEN for release publication")
@@ -560,7 +553,7 @@ def publish(args, api=None, spec=None):
     for entry in manifest["packages"]:
         entry["asset"] = names[entry["asset"]]
     manifest["packages"].sort(key=lambda item: item["asset"])
-    validate_manifest(manifest, args.require_package, spec)
+    validate_manifest(manifest, args.require_package)
     with tempfile.TemporaryDirectory() as temporary:
         metadata = Path(temporary)
         manifest_path = metadata / MANIFEST
@@ -611,18 +604,18 @@ def main():
     upload.add_argument("--notes-file", type=Path)
     for command in (prepare, check, upload):
         command.add_argument("--require-package", action="append", default=[])
-        command.add_argument("--spec", type=Path, default=SOURCE_SPEC,
-                             help="source declaration (defaults to embarcos-pkg.json)")
     args = cli.parse_args()
     try:
-        spec = load_spec(args.spec)
+        marker = load_marker(SOURCE_MARKER)
+        tagged = os.environ.get("GITHUB_REF_TYPE") == "tag"
         if args.command == "stage":
-            stage(args, spec)
+            stage(args, marker, tagged=tagged)
         elif args.command == "verify":
-            manifest, _, _ = verify(args.directory, args.require_package, spec)
+            manifest, _, _ = verify(args.directory, args.require_package)
+            check_marker(marker, manifest["repository"], manifest["tag"] if tagged else None)
             print(f"Verified {len(manifest['packages'])} distribution packages for {manifest['tag']}")
         else:
-            publish(args, spec=spec)
+            publish(args, marker=marker)
     except (ReleaseError, OSError, ValueError, subprocess.SubprocessError) as error:
         cli.exit(1, f"debian release: {error}\n")
 

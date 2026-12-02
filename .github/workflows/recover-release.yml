@@ -1,0 +1,81 @@
+name: Complete published Debian release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/recover-release.yml
+      - ci/select_release_recovery.py
+      - ci/debian_release.py
+  workflow_dispatch:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      commit: ${{ steps.select.outputs.commit }}
+      release_id: ${{ steps.select.outputs.release_id }}
+      run_id: ${{ steps.select.outputs.run_id }}
+      artifact_id: ${{ steps.select.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the tested tag artifact
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/select_release_recovery.py
+
+  publish:
+    if: needs.select.outputs.artifact_id != ''
+    needs: select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: debian-release-refs/tags/${{ needs.select.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.select.outputs.run_id }}
+          artifact-ids: ${{ needs.select.outputs.artifact_id }}
+          path: release
+          digest-mismatch: error
+      - name: Verify and publish tested assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.select.outputs.release_id }}
+          RELEASE_TAG: ${{ needs.select.outputs.tag }}
+          SOURCE_COMMIT: ${{ needs.select.outputs.commit }}
+        run: |
+          set -euo pipefail
+          jq -e --arg source "$SOURCE_COMMIT" --arg tag "$RELEASE_TAG" \
+            '.source_commit == $source and .tag == $tag' release/debian-packages.json
+          python3 ci/debian_release.py publish release --require-package onboard-cpp \
+            --complete-published --existing-release-id "$RELEASE_ID"

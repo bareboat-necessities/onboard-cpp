@@ -249,4 +249,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 ci/debian_release.py publish release --require-package onboard-cpp \
+            --complete-published \
             --title "onboard-cpp ${GITHUB_REF_NAME#v}"

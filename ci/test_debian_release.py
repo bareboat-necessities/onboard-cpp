@@ -13,6 +13,7 @@ from unittest.mock import patch
 from urllib.request import Request
 
 import debian_release as release
+import select_release_recovery as recovery
 
 
 class FakeGitHub:
@@ -280,7 +281,43 @@ class PublisherTests(unittest.TestCase):
         release.publish(self.publish_args, api)
         del api.uploaded["example_misleading_bookworm.amd64.deb"]
         api.events.clear()
+        self.publish_args.complete_published = True
         with self.assertRaisesRegex(release.ReleaseError, "Published release is missing"):
+            release.publish(self.publish_args, api)
+        self.assertFalse([event for event in api.events if event[0] not in {"verify-tag", "digest"}])
+
+    def test_recovery_completes_published_shell_with_manifest_last(self):
+        release.stage(self.flags)
+        api = FakeGitHub()
+        api.release = {"id": 7, "draft": False, "prerelease": False}
+        self.publish_args.complete_published = True
+        self.publish_args.existing_release_id = 7
+        api.starter_upload = release.MANIFEST
+        manifest, files, _ = release.verify(self.staged)
+        name = manifest["packages"][0]["asset"]
+        existing = api.upload(7, name, files[name])
+        api.events.clear()
+        release.publish(self.publish_args, api)
+        self.assertEqual(api.uploaded[existing["name"]]["id"], existing["id"])
+        writes = [event for event in api.events if event[0] in {"upload", "delete-starter", "publish-draft"}]
+        self.assertNotIn(("upload", name), writes)
+        self.assertNotIn(("publish-draft",), writes)
+        self.assertEqual(writes[-1], ("upload", release.MANIFEST))
+        api.events.clear()
+        release.publish(self.publish_args, api)
+        self.assertFalse([event for event in api.events if event[0] not in {"verify-tag", "digest"}])
+
+    def test_recovery_refuses_conflicting_bytes_before_any_write(self):
+        release.stage(self.flags)
+        api = FakeGitHub()
+        api.release = {"id": 7, "draft": False, "prerelease": False}
+        self.publish_args.complete_published = True
+        manifest, files, _ = release.verify(self.staged)
+        name = manifest["packages"][0]["asset"]
+        asset = api.upload(7, name, files[name])
+        api.contents[asset["id"]] = bytes(asset["size"])
+        api.events.clear()
+        with self.assertRaisesRegex(release.ReleaseError, "bytes differ"):
             release.publish(self.publish_args, api)
         self.assertFalse([event for event in api.events if event[0] not in {"verify-tag", "digest"}])
 
@@ -303,6 +340,31 @@ class PublisherTests(unittest.TestCase):
         self.assertIsNone(redirected.get_header("Authorization"))
         with self.assertRaisesRegex(release.ReleaseError, "Unexpected GitHub redirect"):
             handler.redirect_request(request, None, 302, "", {}, "https://example.invalid/asset")
+
+
+class RecoverySelectionTests(unittest.TestCase):
+    def test_only_completed_exact_tag_with_successful_stage_supplies_artifact(self):
+        api = FakeGitHub()
+        api.repository = "bareboat-necessities/example"
+        api.prefix = "/repos/" + api.repository
+        api.release = {"id": 7, "draft": False, "prerelease": False}
+        tag, commit = "v1.0.0", "1" * 40
+        valid = {"id": 5, "event": "push", "status": "completed", "head_branch": tag,
+                 "head_sha": commit, "head_repository": {"full_name": api.repository}}
+        runs = [{**valid, "id": 1, "event": "pull_request"},
+                {**valid, "id": 2, "head_branch": "main"},
+                {**valid, "id": 3, "head_sha": "2" * 40}, {**valid, "id": 4}, valid]
+        api.get = lambda path: {
+            f"{api.prefix}/actions/workflows/build.yml/runs": {"workflow_runs": runs},
+            f"{api.prefix}/actions/runs/4/jobs": {"jobs": [{"name": recovery.STAGE_JOB, "conclusion": "failure"}]},
+            f"{api.prefix}/actions/runs/5/jobs": {"jobs": [{"name": recovery.STAGE_JOB, "conclusion": "success"}]},
+            f"{api.prefix}/actions/runs/5/artifacts": {"artifacts": [
+                {"id": 6, "name": recovery.ARTIFACT, "expired": False, "digest": "sha256:" + "a" * 64}
+            ]},
+        }[path.split("?")[0]]
+        self.assertEqual(recovery.select_recovery(api, tag, commit),
+                         {"tag": tag, "commit": commit, "release_id": 7, "run_id": 5, "artifact_id": 6})
+        self.assertIn(("verify-tag", tag, commit), api.events)
 
 
 if __name__ == "__main__":

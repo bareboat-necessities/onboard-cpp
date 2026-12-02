@@ -287,11 +287,21 @@ python3 -m unittest discover -s ci -v
 ```
 
 An interrupted tag workflow can resume an incomplete draft by verifying
-existing assets and uploading missing ones. A completed release with the
-same bytes is a no-op. A content conflict fails publication and requires a
-new version and tag. Maintainers grant the tag workflow `contents: write`
-to publish releases. Builds, tests, and pull-request staging use read
-access.
+existing assets and uploading missing ones. If a stable GitHub release
+was published before CI attached the packages, the publisher can complete
+it using the verified tag build. It preserves any identical assets and
+attaches the manifest after the packages and checksums. A completed
+release with the same bytes is a no-op. A content conflict requires a new
+version and tag.
+
+For an existing release, run **Complete published Debian release** from
+the repository's default branch in Actions. It finds the successful
+package staging job for the advertised tag and reuses that run's
+verified artifact. The workflow also checks automatically when a tag
+build finishes. Keep the tag in `embarcos-pkg.json` through publication.
+If the workflow reports that no verified artifact is available, check the
+tag run and its artifact retention. Publication uses `contents: write`.
+Builds, tests, and pull-request staging use read access.
 
 ### Source layout
 

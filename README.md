@@ -270,8 +270,12 @@ timestamp for the generated changelog and Debian build date.
 The workflow validates all six build outputs before it publishes the
 draft release. Open the `onboard-cpp-debian-release` artifact in Actions
 to inspect the same staged payload on a pull request or tag build. It
-contains the packages, `debian-packages.json`, `SHA256SUMS`, and one
-`.buildinfo` per target. The manifest contains the exact source commit
+contains the runtime packages, `debian-packages.json`, `SHA256SUMS`,
+and one `.buildinfo` per target. Each suite also publishes the Debian
+source descriptor (`.dsc`), its source archive (`.tar.xz`), and an
+`onboard-cpp-src` package with `Architecture: all`. The amd64 job builds
+and install-tests the source package once per suite. It installs the same
+source files under `/usr/src/onboard-cpp/`. The manifest contains the exact source commit
 and each package's suite, internal version, architecture, and digest.
 The release records the actual asset filenames from GitHub and links
 to the tagged source. Debug packages are excluded from distribution.

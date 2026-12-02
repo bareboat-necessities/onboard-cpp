@@ -10,7 +10,7 @@
 #                      to set deterministic package versions and build dates
 #   VERSION_SUFFIX  appended to the version in debian/changelog
 #                   for custom builds without DEBIAN_SUITE
-#   OUT_DIR         where the binaries and .buildinfo go (default: dist)
+#   OUT_DIR         where the Debian build artifacts go (default: dist)
 set -euo pipefail
 
 source "$(dirname "$0")/debian-version.sh"
@@ -35,7 +35,11 @@ if [ -n "${DEBIAN_SUITE:-}${DEBIAN_ARCHITECTURE:-}" ]; then
 fi
 
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends devscripts equivs build-essential >/dev/null
+build_tools=(devscripts equivs build-essential)
+if [ -n "${DEBIAN_SUITE:-}" ] && [ "$architecture" = amd64 ]; then
+    build_tools+=(git)
+fi
+apt-get install -y -qq --no-install-recommends "${build_tools[@]}" >/dev/null
 mk-build-deps --install --remove \
     --tool "apt-get -y -qq --no-install-recommends -o Debug::pkgProblemResolver=yes" debian/control
 
@@ -66,6 +70,9 @@ if [ -n "$suffix" ]; then
     } > debian/changelog
 fi
 
+if [ -n "${DEBIAN_SUITE:-}" ] && [ "$architecture" = amd64 ]; then
+    bash ci/build-source-deb.sh "$OUT_DIR"
+fi
 dpkg-buildpackage -us -uc -b
 
 artifact_version=${version#*:}

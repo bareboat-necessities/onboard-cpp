@@ -8,7 +8,22 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends onboard >/dev/null
 input_group=$(getent group input || test "$?" -eq 2)
-apt-get install -y -qq --no-install-recommends "$@" >/dev/null
+version=$(dpkg-deb -f "${1:?runtime .deb required}" Version)
+source_package="$(dirname "$1")/onboard-cpp-src_${version#*:}_all.deb"
+source_options=()
+if [ -f "$source_package" ]; then
+    source_options=("$source_package" dpkg-dev)
+fi
+apt-get install -y -qq --no-install-recommends "$@" "${source_options[@]}" >/dev/null
+
+if [ "${#source_options[@]}" -ne 0 ]; then
+    test "$(dpkg-query -W -f '${Architecture} ${Version}' onboard-cpp-src)" = "all $version"
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    dpkg-source -x "/usr/src/onboard-cpp/onboard-cpp_${version#*:}.dsc" "$scratch/source"
+    test -f "$scratch/source/CMakeLists.txt"
+    test "$(dpkg-parsechangelog -l "$scratch/source/debian/changelog" -S Version)" = "$version"
+fi
 
 set -x
 test "$(dpkg-query -S /usr/bin/onboard)" = 'onboard: /usr/bin/onboard'

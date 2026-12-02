@@ -29,13 +29,17 @@ for suite in bookworm trixie; do
         stem="onboard-cpp_${package_version}_${arch}"
         builds=("$directory"/*.deb)
         buildinfo=("$directory"/*.buildinfo)
-        if [ "${#builds[@]}" -ne 1 ] || [ "${#buildinfo[@]}" -ne 1 ] ||
-            [ "${builds[0]:-}" != "$directory/$stem.deb" ] ||
+        expected_count=1
+        if [ "$arch" = amd64 ]; then
+            expected_count=2
+        fi
+        package="$directory/$stem.deb"
+        if [ "${#builds[@]}" -ne "$expected_count" ] || [ "${#buildinfo[@]}" -ne 1 ] ||
+            [ ! -f "$package" ] ||
             [ "${buildinfo[0]:-}" != "$directory/$stem.buildinfo" ]; then
-            echo "Expected one package and .buildinfo for $suite/$arch ($stem)" >&2
+            echo "Unexpected package or .buildinfo filenames for $suite/$arch ($stem)" >&2
             exit 1
         fi
-        package=${builds[0]}
         if [ "$(dpkg-deb -f "$package" Architecture)" != "$arch" ] ||
             [ "$(dpkg-deb -f "$package" Version)" != "$package_version" ]; then
             echo "Package metadata disagrees with the build target $suite/$arch ($stem)" >&2
@@ -47,11 +51,27 @@ for suite in bookworm trixie; do
             echo "Package digest or size disagrees with the .buildinfo for $suite/$arch ($stem)" >&2
             exit 1
         fi
-        cp "${builds[0]}" "$scratch/$suite/"
+        cp "$package" "$scratch/$suite/"
         stage_args+=(--asset "${buildinfo[0]}")
+        if [ "$arch" = amd64 ]; then
+            source_package="$directory/onboard-cpp-src_${package_version}_all.deb"
+            if [ "$(dpkg-deb -f "$source_package" Package)" != onboard-cpp-src ] ||
+                [ "$(dpkg-deb -f "$source_package" Architecture)" != all ] ||
+                [ "$(dpkg-deb -f "$source_package" Version)" != "$package_version" ]; then
+                echo "Source package metadata disagrees with the $suite build target" >&2
+                exit 1
+            fi
+            source_payload="$scratch/source-$suite"
+            dpkg-deb -x "$source_package" "$source_payload"
+            for extension in dsc tar.xz; do
+                stage_args+=(--asset "$source_payload/usr/src/onboard-cpp/onboard-cpp_${package_version}.$extension")
+            done
+            cp "$source_package" "$scratch/$suite/"
+        fi
     done
 done
 
 python3 ci/debian_release.py stage \
     --repository "$repository" --tag "$tag" --source-commit "$source_commit" \
-    --require-package onboard-cpp "${stage_args[@]}" --output "$output"
+    --require-package onboard-cpp --require-package onboard-cpp-src \
+    "${stage_args[@]}" --output "$output"

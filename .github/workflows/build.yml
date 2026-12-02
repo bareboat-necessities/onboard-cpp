@@ -15,7 +15,9 @@ jobs:
     name: unit + e2e tests (Ubuntu 24.04)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         run: |
@@ -166,21 +168,27 @@ jobs:
           - { distro: bookworm, arch: amd64, runner: ubuntu-24.04, platform: linux/amd64 }
           - { distro: trixie, arch: amd64, runner: ubuntu-24.04, platform: linux/amd64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up QEMU
         if: matrix.arch == 'armhf'
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
         with:
           platforms: arm
 
       - name: Build package
+        env:
+          DEBIAN_SUITE: ${{ matrix.distro }}
+          DEBIAN_ARCHITECTURE: ${{ matrix.arch }}
+          BUILD_PLATFORM: ${{ matrix.platform }}
         run: |
-          docker run --rm --platform ${{ matrix.platform }} \
+          docker run --rm --platform "$BUILD_PLATFORM" \
             -v "$PWD":/src -w /src \
-            -e VERSION_SUFFIX="+ci${{ github.run_number }}~${{ matrix.distro }}" \
-            -e GITHUB_SHA="${{ github.sha }}" \
-            debian:${{ matrix.distro }} ci/build-deb.sh
+            -e DEBIAN_SUITE -e DEBIAN_ARCHITECTURE -e GITHUB_SHA \
+            -e SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)" \
+            "debian:$DEBIAN_SUITE" ci/build-deb.sh
 
       - name: Install and smoke-test in a clean container
         run: |
@@ -188,36 +196,57 @@ jobs:
             -v "$PWD":/src -w /src \
             debian:${{ matrix.distro }} ci/test-deb.sh ./dist/onboard-cpp_*.deb
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: onboard-cpp_${{ matrix.distro }}_${{ matrix.arch }}
-          path: dist/*.deb
+          path: |
+            dist/*.deb
+            dist/*.buildinfo
           if-no-files-found: error
 
-  release:
-    name: attach packages to the release
-    if: startsWith(github.ref, 'refs/tags/v')
+  stage:
+    name: validate complete Debian release artifacts
     needs: [test, deb]
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           pattern: onboard-cpp_*
-      - name: Rename by distribution and upload
+      - name: Test release validation and recovery
+        run: python3 -m unittest discover -s ci -v
+      - name: Stage and validate the release manifest
+        run: ci/stage-release.sh dist release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: onboard-cpp-debian-release
+          path: release/
+          if-no-files-found: error
+
+  release:
+    name: publish the complete Debian release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: stage
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: debian-release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: release
+          name: onboard-cpp-debian-release
+      - name: Publish validated assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir upload
-          for dir in dist/onboard-cpp_*; do
-            distro=$(basename "$dir" | cut -d_ -f2)
-            for f in "$dir"/*.deb; do
-              cp "$f" "upload/${distro}_$(basename "$f")"
-            done
-          done
-          ls -l upload
-          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
-            --title "onboard-cpp ${GITHUB_REF_NAME#v}" --generate-notes upload/*.deb \
-            || gh release upload "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --clobber upload/*.deb
+          python3 ci/debian_release.py publish release --require-package onboard-cpp \
+            --title "onboard-cpp ${GITHUB_REF_NAME#v}"

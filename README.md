@@ -251,11 +251,16 @@ Each stable tag publishes `onboard-cpp` for Debian Bookworm and Trixie on
 Debian images, then installs the binaries in fresh images alongside Debian's
 `onboard`. CI also runs the unit tests and the X11 end-to-end suite.
 
+[`embarcos-pkg.json`](embarcos-pkg.json) is maintained by hand. It uses
+`schema_version` 1 and records the repository URL, the exact release tag
+selected for the EmbarcOS mirror, and the project's display name and description.
+
 For a release, advance the version in `CMakeLists.txt` and
-`debian/changelog`, then tag the reviewed commit with the matching
-`vX.Y.Z`. The build assigns that version with `+deb12u1` for Bookworm
-and `+deb13u1` for Trixie. The first release uses `0.4.2+deb12u1` and
-`0.4.2+deb13u1`. Both upgrade the corresponding published
+`debian/changelog` and update `release_tag` in `embarcos-pkg.json`.
+Tag the reviewed commit with that same `vX.Y.Z`. Tag builds and publication
+check the marker against the release. The build assigns that version with
+`+deb12u1` for Bookworm and `+deb13u1` for Trixie. The first release uses
+`0.4.2+deb12u1` and `0.4.2+deb13u1`. Both upgrade the corresponding published
 `0.4.1+ci21~bookworm` and `0.4.1+ci21~trixie` versions under Debian
 ordering. Advance the patch release for a packaging-only change that
 produces new bytes. The build uses the tagged commit timestamp for the

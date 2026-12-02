@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "url": "https://github.com/bareboat-necessities/onboard-cpp",
+  "release_tag": "v0.4.2",
+  "name": "Onboard C++",
+  "description": "A lightweight on-screen keyboard for Linux touchscreens, based on Onboard and written in C++ with GTK 3."
+}

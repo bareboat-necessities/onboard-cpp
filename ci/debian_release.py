@@ -27,7 +27,7 @@ MAX_ASSETS = 1000
 MAX_ASSET_SIZE = 2**31 - 1
 MAX_METADATA_SIZE = 2**21
 MAX_ATTEMPTS = 4
-LEGACY_LABEL_PREFIX = "debian-release:"
+LABEL_PREFIX = "debian-release:"
 REPOSITORY = re.compile(
     r"https://github\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}"
 )
@@ -426,7 +426,7 @@ class GitHub:
         return list(self.pages(f"{self.prefix}/releases/{release_id}/assets"))
 
     def upload(self, release_id, name, path):
-        query = urlencode({"name": name, "label": name})
+        query = urlencode({"name": name, "label": LABEL_PREFIX + name})
         endpoint = f"https://uploads.github.com{self.prefix}/releases/{release_id}/assets?{query}"
         with path.open("rb") as stream:
             return self._json("POST", endpoint, stream=stream)
@@ -469,13 +469,9 @@ def retry_read(operation):
             wait_retry(error, attempt)
 
 
-def asset_label_matches(asset, name):
-    return asset.get("label") in (name, LEGACY_LABEL_PREFIX + name)
-
-
 def existing_asset(assets, name):
     selected = [asset for asset in assets if asset["name"].lower() == name.lower()
-                or asset_label_matches(asset, name)]
+                or asset.get("label") == LABEL_PREFIX + name]
     fail_unless(len(selected) <= 1, f"Ambiguous uploaded asset for {name}")
     return selected[0] if selected else None
 
@@ -503,7 +499,7 @@ def ensure_uploaded(api, release, name, path, sha256, require_exact_name=False,
         try:
             if asset and asset["state"] == "starter":
                 fail_unless(writable and asset["size"] == 0
-                            and asset_label_matches(asset, name),
+                            and asset.get("label") == LABEL_PREFIX + name,
                             f"Unowned or published starter asset for {name}; inspect the release manually")
                 api.delete_starter(asset["id"])
                 asset = None
@@ -572,7 +568,7 @@ def can_complete_published(api, release, files, digests):
         fail_unless(asset["id"] not in identified, f"Ambiguous uploaded asset for {name}")
         identified.add(asset["id"])
         if asset["state"] == "starter":
-            fail_unless(asset["size"] == 0 and asset_label_matches(asset, name),
+            fail_unless(asset["size"] == 0 and asset.get("label") == LABEL_PREFIX + name,
                         f"Unowned starter asset for {name}; inspect the release")
         elif name not in {MANIFEST, CHECKSUMS}:
             verify_uploaded(api, asset, name, path.stat().st_size, digests[name])

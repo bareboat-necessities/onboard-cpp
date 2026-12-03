@@ -35,7 +35,15 @@ constexpr std::string_view LOG = "KeyboardWindow";
 constexpr int HIT_FRAME_WIDTH = 10;
 constexpr int MIN_WIDTH = 120;
 constexpr int MIN_HEIGHT = 50;
+constexpr int FULLSCREEN_STATES = GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_MAXIMIZED;
 constexpr double DRAG_SELECT_INITIAL_KEY_ENLARGEMENT = 0.4;
+
+bool is_screen_filling(const GdkRectangle& rect, const GdkRectangle& workarea)
+{
+    // Allow the normal full-width keyboard. A near-full-width window that also
+    // occupies most of the height can be stale geometry from a window manager.
+    return rect.width >= workarea.width * 0.98 && rect.height >= workarea.height * 0.6;
+}
 
 #ifdef ONBOARD_HAVE_LAYER_SHELL
 GtkWindow* gtkwin(GtkWidget* w) { return GTK_WINDOW(w); }
@@ -78,6 +86,7 @@ KeyboardWindow::KeyboardWindow(Application& app)
     g_signal_connect(window_, "draw", G_CALLBACK(on_draw), this);
     g_signal_connect(window_, "size-allocate", G_CALLBACK(on_size_allocate), this);
     g_signal_connect(window_, "configure-event", G_CALLBACK(on_configure), this);
+    g_signal_connect(window_, "window-state-event", G_CALLBACK(on_window_state), this);
     g_signal_connect(window_, "button-press-event", G_CALLBACK(on_button_press), this);
     g_signal_connect(window_, "button-release-event", G_CALLBACK(on_button_release), this);
     g_signal_connect(window_, "motion-notify-event", G_CALLBACK(on_motion), this);
@@ -252,10 +261,12 @@ GdkRectangle KeyboardWindow::monitor_geometry(bool workarea) const
 {
     GdkRectangle r{0, 0, 1024, 768};
     if (GdkMonitor* m = monitor_for_window(window_)) {
-        if (workarea)
+        if (workarea) {
             gdk_monitor_get_workarea(m, &r);
-        else
-            gdk_monitor_get_geometry(m, &r);
+            if (r.width > 0 && r.height > 0)
+                return r;
+        }
+        gdk_monitor_get_geometry(m, &r);
     }
     return r;
 }
@@ -271,51 +282,32 @@ WindowGeometry& KeyboardWindow::current_geometry()
     return is_portrait() ? app_.settings().portrait : app_.settings().landscape;
 }
 
-GdkRectangle KeyboardWindow::home_rect() const
+GdkRectangle KeyboardWindow::home_rect(bool compact_default) const
 {
     const GdkRectangle area = monitor_geometry(true);
-    const WindowGeometry& g = is_portrait() ? app_.settings().portrait : app_.settings().landscape;
+    const Settings& s = app_.settings();
+    const bool portrait = is_portrait();
+    const WindowGeometry& g = portrait ? s.portrait : s.landscape;
     const auto& o = app_.options();
 
-    double aspect = 3.4;
-    if (LayoutRoot* layout = keyboard_.layout()) {
-        const Rect lr = layout->item().border_rect();
-        if (!lr.is_empty())
-            aspect = lr.w / lr.h;
+    const int default_width = compact_default ? std::min(area.width, portrait ? 600 : 700) : area.width;
+    const int default_height = std::clamp(area.height / 5, std::min(MIN_HEIGHT, area.height), area.height);
+    const bool has_saved_geometry = g.x != -1 && g.y != -1 && g.width > 0 && g.height > 0;
+    GdkRectangle r{
+        0, 0,
+        std::clamp(o.width.value_or(has_saved_geometry ? g.width : default_width),
+                   std::min(MIN_WIDTH, area.width), area.width),
+        std::clamp(o.height.value_or(has_saved_geometry ? g.height : default_height),
+                   std::min(MIN_HEIGHT, area.height), area.height),
+    };
+    if (s.prevent_fullscreen && is_screen_filling(r, area)) {
+        OB_INFO(LOG, "ignoring screen-filling window size ", r.width, "x", r.height, " on a ",
+                area.width, "x", area.height, " work area");
+        return {area.x + (area.width - default_width) / 2, area.y + area.height - default_height,
+                default_width, default_height};
     }
-
-    // A saved size covering (nearly) the whole screen isn't a keyboard the
-    // user sized; it's a leftover, e.g. of a docked window.
-    const bool implausible = g.width >= area.width * 0.98 && g.height >= area.height * 0.6;
-    if (implausible && g.x >= 0)
-        OB_INFO(LOG, "ignoring saved window size ", g.width, "x", g.height, " on a ", area.width, "x", area.height,
-                " screen");
-    (void)aspect;
-
-    GdkRectangle r;
-    if ((g.x < 0 || implausible) && !o.width) {
-        // First start: Onboard's default size.
-        const bool portrait = area.width < area.height;
-        r.width = std::min(area.width, portrait ? 600 : 700);
-        r.height = std::min(portrait ? 200 : 205, area.height / 2);
-    }
-    else {
-        r.width = o.width.value_or(g.width);
-        r.height = o.height.value_or(g.height);
-    }
-    r.width = std::clamp(r.width, MIN_WIDTH, std::max(MIN_WIDTH, area.width));
-    r.height = std::clamp(r.height, MIN_HEIGHT, std::max(MIN_HEIGHT, area.height));
-
-    const int x = o.x.value_or(implausible ? -1 : g.x);
-    const int y = o.y.value_or(implausible ? -1 : g.y);
-    if (x < 0 || y < 0) {
-        r.x = area.x + (area.width - r.width) / 2;
-        r.y = area.y + area.height - r.height;
-    }
-    else {
-        r.x = x;
-        r.y = y;
-    }
+    r.x = o.x.value_or(has_saved_geometry ? g.x : area.x + (area.width - r.width) / 2);
+    r.y = o.y.value_or(has_saved_geometry ? g.y : area.y + area.height - r.height);
     return limit_to_monitor(window_, r);
 }
 
@@ -323,20 +315,11 @@ GdkRectangle KeyboardWindow::dock_rect() const
 {
     const Settings& s = app_.settings();
     const GdkRectangle mon = monitor_geometry(false);
-    const GdkRectangle home = home_rect();
-
-    double aspect = 3.4;
-    if (LayoutRoot* layout = keyboard_.layout()) {
-        const Rect lr = layout->item().border_rect();
-        if (!lr.is_empty())
-            aspect = lr.w / lr.h;
-    }
-    (void)aspect;
     GdkRectangle r;
-    r.width = s.dock_expand ? mon.width : home.width;
-    // Onboard's default dock heights
-    r.height = s.dock_height > 0 ? s.dock_height : (mon.width < mon.height ? 200 : 205);
-    r.height = std::clamp(r.height, MIN_HEIGHT, std::max(MIN_HEIGHT, mon.height / 2));
+    r.width = s.dock_expand ? mon.width : home_rect(true).width;
+    r.height = s.dock_height > 0 ? s.dock_height : mon.height / 5;
+    const int max_height = std::max(1, mon.height / 2);
+    r.height = std::clamp(r.height, std::min(MIN_HEIGHT, max_height), max_height);
     r.x = mon.x + (mon.width - r.width) / 2;
     r.y = s.docking_edge == DockingEdge::Top ? mon.y : mon.y + mon.height - r.height;
     return r;
@@ -344,6 +327,9 @@ GdkRectangle KeyboardWindow::dock_rect() const
 
 void KeyboardWindow::apply_position()
 {
+    if (GdkWindow* window = gtk_widget_get_window(window_))
+        restore_normal_window_state(gdk_window_get_state(window));
+
     const Settings& s = app_.settings();
     const GdkRectangle r = s.docking_enabled ? dock_rect() : home_rect();
     const GdkRectangle mon = monitor_geometry(false);
@@ -374,6 +360,19 @@ void KeyboardWindow::apply_position()
     }
 #endif
     move_resize(r);
+}
+
+void KeyboardWindow::restore_normal_window_state(GdkWindowState state)
+{
+    if (layer_shell_ || !app_.settings().prevent_fullscreen || !(state & FULLSCREEN_STATES))
+        return;
+
+    save_geometry_timer_.stop();
+    GtkWindow* window = GTK_WINDOW(window_);
+    if (state & GDK_WINDOW_STATE_FULLSCREEN)
+        gtk_window_unfullscreen(window);
+    if (state & GDK_WINDOW_STATE_MAXIMIZED)
+        gtk_window_unmaximize(window);
 }
 
 void KeyboardWindow::move_resize(const GdkRectangle& r)
@@ -462,6 +461,8 @@ void KeyboardWindow::save_geometry()
             s.dock_height = current_rect_.height;
     }
     else {
+        if (s.prevent_fullscreen && is_screen_filling(current_rect_, monitor_geometry(true)))
+            return;
         WindowGeometry& g = current_geometry();
         g.x = current_rect_.x;
         g.y = current_rect_.y;
@@ -483,6 +484,7 @@ void KeyboardWindow::set_visible(bool visible)
         return;
     visible_ = visible;
     if (visible) {
+        restoring_screen_filling_geometry_ = false;
         apply_position();
         gtk_widget_show(window_);
         if (!layer_shell_)
@@ -723,20 +725,42 @@ void KeyboardWindow::on_size_allocate(GtkWidget*, GdkRectangle* alloc, gpointer 
 gboolean KeyboardWindow::on_configure(GtkWidget*, GdkEventConfigure* ev, gpointer data)
 {
     auto* self = static_cast<KeyboardWindow*>(data);
-    if (self->layer_shell_)
+    const Settings& s = self->app_.settings();
+    if (self->layer_shell_ || s.docking_enabled || !self->visible_ || self->drag_handle_ != Handle::Nothing)
         return FALSE;
     const GdkRectangle r{ev->x, ev->y, ev->width, ev->height};
-    const bool changed = r.x != self->current_rect_.x || r.y != self->current_rect_.y ||
-                         r.width != self->current_rect_.width || r.height != self->current_rect_.height;
+    if (s.prevent_fullscreen) {
+        if (gdk_window_get_state(ev->window) & FULLSCREEN_STATES)
+            return FALSE;
+        const GdkRectangle area = self->monitor_geometry(true);
+        if (is_screen_filling(r, area)) {
+            // Some window rules resize the client without setting a fullscreen state.
+            // Try the normal size once until the WM reports a non-screen-filling size.
+            if (!self->restoring_screen_filling_geometry_) {
+                self->restoring_screen_filling_geometry_ = true;
+                self->move_resize(is_screen_filling(self->current_rect_, area) ? self->home_rect()
+                                                                             : self->current_rect_);
+            }
+            return FALSE;
+        }
+        self->restoring_screen_filling_geometry_ = false;
+    }
+
     // Configure events of our own moves and resizes (in particular the
     // full-width docked size arriving after undocking) aren't user changes.
     const bool own = g_get_monotonic_time() - self->last_move_resize_time_ < 1000000;
-    if (changed && self->visible_ && !own && !self->app_.settings().docking_enabled &&
-        self->drag_handle_ == Handle::Nothing) {
-        self->current_rect_ = r;
-        // e.g. moved by the window manager
-        self->save_geometry_timer_.start_once(1.0, [self] { self->save_geometry(); });
-    }
+    if (own || gdk_rectangle_equal(&r, &self->current_rect_))
+        return FALSE;
+
+    self->current_rect_ = r;
+    self->save_geometry_timer_.start_once(1.0, [self] { self->save_geometry(); });
+    return FALSE;
+}
+
+gboolean KeyboardWindow::on_window_state(GtkWidget*, GdkEventWindowState* ev, gpointer data)
+{
+    if (ev->changed_mask & FULLSCREEN_STATES)
+        static_cast<KeyboardWindow*>(data)->restore_normal_window_state(ev->new_window_state);
     return FALSE;
 }
 

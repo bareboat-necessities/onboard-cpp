@@ -227,7 +227,7 @@ bool Application::load_layout()
         return keyboard_->layout() != nullptr;
     }
     if (window_)
-        window_->apply_window_settings();  // layout aspect affects the default size
+        window_->apply_window_settings();
     trim_memory();  // the XML documents and the previous layout are gone
     return true;
 }

@@ -26,7 +26,7 @@ jobs:
             cmake ninja-build pkg-config g++ clang \
             libgtk-3-dev librsvg2-dev libpugixml-dev libx11-dev libxtst-dev libxi-dev \
             libgtk-layer-shell-dev libatspi2.0-dev libwayland-dev libxkbcommon-dev \
-            xvfb dbus dbus-x11 libglib2.0-bin fonts-dejavu-core
+            xvfb xauth openbox wmctrl x11-utils dbus dbus-x11 libglib2.0-bin fonts-dejavu-core
 
       - name: Build (GCC, warnings as errors)
         run: |
@@ -58,6 +58,9 @@ jobs:
           rss=$(grep -o 'VmRSS: [0-9]*' <<<"$out" | awk '{print $2}')
           echo "RSS: ${rss} kB"
           test "$rss" -lt 60000
+
+      - name: End-to-end window geometry and fullscreen protection (Xvfb, Openbox)
+        run: BUILD_DIR=build tests/e2e/window_geometry.sh
 
       - name: End-to-end click helpers and character palettes
         run: |

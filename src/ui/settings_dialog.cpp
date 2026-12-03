@@ -179,6 +179,8 @@ bool SettingsDialog::build()
                                  this);
     bind_check("window_decoration_toggle", [&s] { return s.window_decoration; },
                [&s](bool v) { s.window_decoration = v; });
+    bind_check("prevent_fullscreen_toggle", [&s] { return s.prevent_fullscreen; },
+               [&s](bool v) { s.prevent_fullscreen = v; });
     bind_check("window_state_sticky_toggle", [&s] { return s.window_state_sticky; },
                [&s](bool v) { s.window_state_sticky = v; });
     bind_check("force_to_top_toggle", [&s] { return s.force_to_top; }, [&s](bool v) { s.force_to_top = v; });

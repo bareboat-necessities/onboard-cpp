@@ -29,7 +29,7 @@ struct Snippet {
 };
 
 struct WindowGeometry {
-    int x = -1;  // -1: centered at the bottom of the monitor
+    int x = -1;  // -1: use the default position at the bottom of the monitor
     int y = -1;
     int width = 700;
     int height = 205;
@@ -66,6 +66,7 @@ struct Settings {
     double inactive_transparency_delay = 1.0;  // s without input
     bool force_to_top = false;
     bool window_decoration = false;
+    bool prevent_fullscreen = true;
     bool transparent_background = false;
     double background_transparency = 10.0;  // percent
     bool keep_aspect_ratio = false;

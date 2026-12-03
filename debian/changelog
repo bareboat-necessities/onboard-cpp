@@ -1,3 +1,11 @@
+onboard-cpp (0.4.4) unstable; urgency=medium
+
+  * Default to a full-width keyboard in the bottom fifth of the work area.
+  * Prevent fullscreen and maximized keyboard windows by default.
+  * Recover from oversized saved geometry and screen-filling window rules.
+
+ -- Bareboat Necessities <bareboat-necessities@users.noreply.github.com>  Thu, 03 Dec 2026 15:56:56 +0000
+
 onboard-cpp (0.4.3) unstable; urgency=medium
 
   * Add the tagged commit's UTC minute to the Debian package version.

@@ -116,9 +116,16 @@ gdbus call --session --dest org.onboard.Onboard \
 ## Configuration
 
 Settings are stored in `~/.config/onboard-cpp/onboard-cpp.conf`, defaults
-can be placed in `/etc/onboard-cpp/onboard-cpp.conf` (same format; useful for
-images and kiosk setups). Comments go on lines of their own; anything after
-`=` is part of the value:
+can be placed in `/etc/onboard-cpp/onboard-cpp.conf` using the same format.
+Put comments on separate lines. Everything after `=` is part of the value.
+
+On first launch, the floating keyboard spans the monitor's usable width and
+occupies the bottom 20% of its work area. Onboard restores a saved floating
+size and position on later launches. **Prevent fullscreen and maximized
+windows**, enabled by default under **Window options**, rejects screen-filling
+geometry and restores the keyboard to its normal size if the window manager
+makes it fullscreen or maximizes it. Docking is available separately and can
+reserve screen space.
 
 ```ini
 [main]
@@ -144,6 +151,7 @@ physical-layout=auto
 show-click-buttons=false
 
 [window]
+prevent-fullscreen=true
 docking-enabled=false
 docking-edge=bottom
 dock-expand=true

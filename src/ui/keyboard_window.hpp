@@ -109,6 +109,7 @@ private:
     static gboolean on_draw(GtkWidget*, cairo_t* cr, gpointer self);
     static void on_size_allocate(GtkWidget*, GdkRectangle*, gpointer self);
     static gboolean on_configure(GtkWidget*, GdkEventConfigure* ev, gpointer self);
+    static gboolean on_window_state(GtkWidget*, GdkEventWindowState* ev, gpointer self);
     static gboolean on_button_press(GtkWidget*, GdkEventButton* ev, gpointer self);
     static gboolean on_button_release(GtkWidget*, GdkEventButton* ev, gpointer self);
     static gboolean on_motion(GtkWidget*, GdkEventMotion* ev, gpointer self);
@@ -140,10 +141,11 @@ private:
     GdkRectangle monitor_geometry(bool workarea = false) const;
     bool is_portrait() const;
     WindowGeometry& current_geometry();
-    GdkRectangle home_rect() const;
+    GdkRectangle home_rect(bool compact_default = false) const;
     GdkRectangle dock_rect() const;
     void move_resize(const GdkRectangle& r);
     void apply_position();
+    void restore_normal_window_state(GdkWindowState state);
     void update_struts();
     void save_geometry();
     void update_layout_rect();

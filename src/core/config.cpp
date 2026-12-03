@@ -249,6 +249,7 @@ void Config::load_file(const fs::path& file)
     read_int(k, "preferences", "current-page", s.current_settings_page);
     read_bool(k, "window", "force-to-top", s.force_to_top);
     read_bool(k, "window", "window-decoration", s.window_decoration);
+    read_bool(k, "window", "prevent-fullscreen", s.prevent_fullscreen);
     read_bool(k, "window", "transparent-background", s.transparent_background);
     read_double(k, "window", "background-transparency", s.background_transparency);
     read_bool(k, "window", "keep-aspect-ratio", s.keep_aspect_ratio);
@@ -390,6 +391,7 @@ bool Config::save() const
 
     g_key_file_set_integer(k, "preferences", "current-page", s.current_settings_page);
     g_key_file_set_boolean(k, "window", "window-decoration", s.window_decoration);
+    g_key_file_set_boolean(k, "window", "prevent-fullscreen", s.prevent_fullscreen);
     g_key_file_set_boolean(k, "window", "transparent-background", s.transparent_background);
     g_key_file_set_string(k, "window", "background-transparency", fmt_double(s.background_transparency).c_str());
     g_key_file_set_boolean(k, "window", "keep-aspect-ratio", s.keep_aspect_ratio);

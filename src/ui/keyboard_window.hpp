@@ -191,6 +191,7 @@ private:
     Point drag_start_root_;
     GdkRectangle drag_start_rect_{};
     GdkRectangle current_rect_{};
+    bool restoring_screen_filling_geometry_ = false;
     Timer save_geometry_timer_;
     std::optional<std::array<long, 12>> current_struts_;
 

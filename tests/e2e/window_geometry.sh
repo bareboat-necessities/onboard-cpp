@@ -59,7 +59,7 @@ find_keyboard_window() {
 }
 
 start_keyboard() {
-    "$build_dir/onboard-cpp" -d info >"$work_dir/onboard.log" 2>&1 &
+    "$build_dir/onboard-cpp" -d info "$@" >"$work_dir/onboard.log" 2>&1 &
     keyboard_pid=$!
     wait_for 'the Onboard window' find_keyboard_window
 }
@@ -99,12 +99,31 @@ write_geometry() {
     printf '[window.landscape]\nx=%s\ny=%s\nwidth=%s\nheight=%s\n' "$@" > "$config"
 }
 
-openbox --sm-disable >"$work_dir/openbox.log" 2>&1 &
+cat > "$work_dir/openbox.xml" <<'EOF'
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <applications>
+    <application class="OnboardTestOversize" title="Onboard">
+      <size><width>100%</width><height>100%</height></size>
+    </application>
+  </applications>
+</openbox_config>
+EOF
+openbox --sm-disable --config-file "$work_dir/openbox.xml" >"$work_dir/openbox.log" 2>&1 &
 wm_pid=$!
 wait_for Openbox has_window_manager
 
 start_keyboard
 expect_protected_geometry '0 640 1280 160'
+stop_keyboard
+
+# A window manager may assign the whole screen without setting a fullscreen flag.
+start_keyboard --class=OnboardTestOversize
+expect_protected_geometry '0 640 1280 160'
+stop_keyboard
+
+printf '[window]\nprevent-fullscreen=false\n' > "$config"
+start_keyboard --class=OnboardTestOversize --position-y=0
+wait_for 'screen-filling Openbox rule with protection disabled' geometry_matches '0 0 1280 800'
 stop_keyboard
 
 write_geometry 0 0 1280 800

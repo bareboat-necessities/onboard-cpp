@@ -484,6 +484,7 @@ void KeyboardWindow::set_visible(bool visible)
         return;
     visible_ = visible;
     if (visible) {
+        restoring_screen_filling_geometry_ = false;
         apply_position();
         gtk_widget_show(window_);
         if (!layer_shell_)
@@ -725,17 +726,30 @@ gboolean KeyboardWindow::on_configure(GtkWidget*, GdkEventConfigure* ev, gpointe
 {
     auto* self = static_cast<KeyboardWindow*>(data);
     const Settings& s = self->app_.settings();
-    if (self->layer_shell_ || s.docking_enabled)
+    if (self->layer_shell_ || s.docking_enabled || !self->visible_ || self->drag_handle_ != Handle::Nothing)
         return FALSE;
     const GdkRectangle r{ev->x, ev->y, ev->width, ev->height};
+    if (s.prevent_fullscreen) {
+        if (gdk_window_get_state(ev->window) & FULLSCREEN_STATES)
+            return FALSE;
+        const GdkRectangle area = self->monitor_geometry(true);
+        if (is_screen_filling(r, area)) {
+            // Some window rules resize the client without setting a fullscreen state.
+            // Try the normal size once until the WM reports a non-screen-filling size.
+            if (!self->restoring_screen_filling_geometry_) {
+                self->restoring_screen_filling_geometry_ = true;
+                self->move_resize(is_screen_filling(self->current_rect_, area) ? self->home_rect()
+                                                                             : self->current_rect_);
+            }
+            return FALSE;
+        }
+        self->restoring_screen_filling_geometry_ = false;
+    }
+
     // Configure events of our own moves and resizes (in particular the
     // full-width docked size arriving after undocking) aren't user changes.
     const bool own = g_get_monotonic_time() - self->last_move_resize_time_ < 1000000;
-    if (own || !self->visible_ || self->drag_handle_ != Handle::Nothing ||
-        gdk_rectangle_equal(&r, &self->current_rect_))
-        return FALSE;
-    if (s.prevent_fullscreen && ((gdk_window_get_state(ev->window) & FULLSCREEN_STATES) ||
-                                 is_screen_filling(r, self->monitor_geometry(true))))
+    if (own || gdk_rectangle_equal(&r, &self->current_rect_))
         return FALSE;
 
     self->current_rect_ = r;

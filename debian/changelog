@@ -1,3 +1,9 @@
+onboard-cpp (0.4.5) unstable; urgency=medium
+
+  * Increase the default keyboard height from 20% to 25%.
+
+ -- Bareboat Necessities <bareboat-necessities@users.noreply.github.com>  Mon, 07 Dec 2026 01:31:52 +0000
+
 onboard-cpp (0.4.4) unstable; urgency=medium
 
   * Default to a full-width keyboard in the bottom fifth of the work area.

@@ -120,12 +120,12 @@ can be placed in `/etc/onboard-cpp/onboard-cpp.conf` using the same format.
 Put comments on separate lines. Everything after `=` is part of the value.
 
 On first launch, the floating keyboard spans the monitor's usable width and
-occupies the bottom 20% of its work area. Onboard restores a saved floating
+occupies the bottom 25% of its work area. Onboard restores a saved floating
 size and position on later launches. **Prevent fullscreen and maximized
 windows**, enabled by default under **Window options**, rejects screen-filling
 geometry and restores the keyboard to its normal size if the window manager
 makes it fullscreen or maximizes it. Docking is available separately and can
-reserve screen space.
+reserve screen space. The automatic dock height is 25% of the monitor height.
 
 ```ini
 [main]

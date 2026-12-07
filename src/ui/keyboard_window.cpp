@@ -35,6 +35,7 @@ constexpr std::string_view LOG = "KeyboardWindow";
 constexpr int HIT_FRAME_WIDTH = 10;
 constexpr int MIN_WIDTH = 120;
 constexpr int MIN_HEIGHT = 50;
+constexpr int DEFAULT_HEIGHT_DIVISOR = 4;  // 25% of the available height
 constexpr int FULLSCREEN_STATES = GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_MAXIMIZED;
 constexpr double DRAG_SELECT_INITIAL_KEY_ENLARGEMENT = 0.4;
 
@@ -291,7 +292,8 @@ GdkRectangle KeyboardWindow::home_rect(bool compact_default) const
     const auto& o = app_.options();
 
     const int default_width = compact_default ? std::min(area.width, portrait ? 600 : 700) : area.width;
-    const int default_height = std::clamp(area.height / 5, std::min(MIN_HEIGHT, area.height), area.height);
+    const int default_height = std::clamp(
+        area.height / DEFAULT_HEIGHT_DIVISOR, std::min(MIN_HEIGHT, area.height), area.height);
     const bool has_saved_geometry = g.x != -1 && g.y != -1 && g.width > 0 && g.height > 0;
     GdkRectangle r{
         0, 0,
@@ -317,7 +319,7 @@ GdkRectangle KeyboardWindow::dock_rect() const
     const GdkRectangle mon = monitor_geometry(false);
     GdkRectangle r;
     r.width = s.dock_expand ? mon.width : home_rect(true).width;
-    r.height = s.dock_height > 0 ? s.dock_height : mon.height / 5;
+    r.height = s.dock_height > 0 ? s.dock_height : mon.height / DEFAULT_HEIGHT_DIVISOR;
     const int max_height = std::max(1, mon.height / 2);
     r.height = std::clamp(r.height, std::min(MIN_HEIGHT, max_height), max_height);
     r.x = mon.x + (mon.width - r.width) / 2;

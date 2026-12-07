@@ -113,12 +113,12 @@ wm_pid=$!
 wait_for Openbox has_window_manager
 
 start_keyboard
-expect_protected_geometry '0 640 1280 160'
+expect_protected_geometry '0 600 1280 200'
 stop_keyboard
 
 # A window manager may assign the whole screen without setting a fullscreen flag.
 start_keyboard --class=OnboardTestOversize
-expect_protected_geometry '0 640 1280 160'
+expect_protected_geometry '0 600 1280 200'
 stop_keyboard
 
 printf '[window]\nprevent-fullscreen=false\n' > "$config"
@@ -128,7 +128,7 @@ stop_keyboard
 
 write_geometry 0 0 1280 800
 start_keyboard
-expect_protected_geometry '0 640 1280 160'
+expect_protected_geometry '0 600 1280 200'
 stop_keyboard
 
 write_geometry 120 340 700 170
